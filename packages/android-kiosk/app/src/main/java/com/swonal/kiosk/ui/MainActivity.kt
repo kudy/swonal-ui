@@ -1,6 +1,10 @@
 package com.swonal.kiosk.ui
 
 import android.animation.ObjectAnimator
+import android.text.style.RelativeSizeSpan
+import android.text.style.ForegroundColorSpan
+import android.text.Spanned
+import android.text.SpannableStringBuilder
 import android.animation.ValueAnimator
 import android.content.Context
 import android.content.Intent
@@ -16,8 +20,6 @@ import android.media.AudioManager
 import android.os.Bundle
 import android.os.SystemClock
 import android.text.SpannableString
-import android.text.Spanned
-import android.text.style.RelativeSizeSpan
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -103,6 +105,7 @@ import com.swonal.kiosk.layout.OwnLayoutOff
 import com.swonal.kiosk.layout.OwnScreen
 import com.swonal.kiosk.model.PrHit
 import com.swonal.kiosk.model.RepAdjustPolicy
+import com.swonal.kiosk.model.PerArmCount
 import com.swonal.kiosk.model.SidesLabel
 import com.swonal.kiosk.model.StartPointNotice
 import com.swonal.kiosk.model.SwonalJson
@@ -247,7 +250,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     // 30Hz hot-path state caches (eliminates per-frame Drawable allocations & requestLayout() storms!)
-    private var lastRepCount: Int = Int.MIN_VALUE
     /** The −1 / +1 buttons' last rendered state (see [renderRepAdjust]); null forces a render. */
     private var lastRepAdjustButtons: RepAdjustPolicy.Buttons? = null
     private var lastWeightCenterInfo: String = ""
@@ -2029,7 +2031,7 @@ class MainActivity : AppCompatActivity() {
                 launch {
                     repo.lighterRepsFlow.collect { shown ->
                         binding.tvRepsLabel.text = RepAdjustPolicy.label(repo.setRepAdjustmentFlow.value)
-                        renderCompletedReps(shown.fullReps)
+                        renderRepCount()
                         renderLighterReps(shown)
                     }
                 }
@@ -2099,7 +2101,16 @@ class MainActivity : AppCompatActivity() {
                 }
 
                 // Rep bars card: the repository works the reps out, the view draws them
-                launch { repo.repBarsFlow.collect { binding.repBarsView.update(it) } }
+                launch {
+                    repo.repBarsFlow.collect {
+                        binding.repBarsView.update(it)
+                        renderRepCount()
+                    }
+                }
+                // The split under the count is for alternating moves on handles only
+                launch {
+                    repo.uiStateFlow.map { perArmApplies(it) }.distinctUntilChanged().collect { renderRepCount() }
+                }
 
                 // 2. High-Frequency 30Hz VBT & Symmetry Metrics
                 launch {
@@ -2359,7 +2370,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun resetHotPathCaches() {
-        lastRepCount = Int.MIN_VALUE
+        shownRepCount = null
         lastRepAdjustButtons = null
         lastWeightCenterInfo = ""
         lastArmSyncKey = ""
@@ -2380,11 +2391,41 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** The set's full-weight reps; the lighter ones show beside them ([renderLighterReps]). */
-    private fun renderCompletedReps(full: Int) {
-        if (full != lastRepCount) {
-            lastRepCount = full
-            binding.tvCompletedReps.text = full.toString()
+    private fun perArmApplies(ui: KioskUiState): Boolean =
+        PerArmCount.applies(SidesLabel.sidesOf(ui.activeExercise), ui.activeAccessory)
+
+    /** What [renderRepCount] last showed. */
+    private var shownRepCount: Any? = null
+
+    /**
+     * The completed reps and, for an alternating move, "L 5 · R 5" small under them ([PerArmCount]). The second
+     * line is there, blank, while there is nothing to split, so the deck doesn't move as reps arrive. Both come
+     * from here, so the two arms always add up to the number above them.
+     */
+    private fun renderRepCount() {
+        val repo = app.repository
+        // Read here, not kept from the last call: this also runs after a theme change, before the count is collected
+        val count = repo.lighterRepsFlow.value.fullReps
+        val applies = perArmApplies(repo.uiStateFlow.value)
+        val arms = if (applies) PerArmCount.of(repo.repBarsFlow.value, count) else null
+        val muted = currentPalette.textMuted
+        val key = listOf(count, applies, arms, muted)
+        if (key == shownRepCount) return
+        shownRepCount = key
+        val view = binding.tvCompletedReps
+        if (!applies) {
+            view.text = count.toString()
+            view.contentDescription = null
+            return
         }
+        val text = SpannableStringBuilder("$count\n").apply {
+            val start = length
+            append(arms?.text ?: "\u00A0")
+            setSpan(RelativeSizeSpan(PER_ARM_TEXT_SCALE), start, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            setSpan(ForegroundColorSpan(muted), start, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        view.text = text
+        view.contentDescription = arms?.let { "$count completed reps. ${it.spoken}" }
     }
 
     /** "+3 Burnout" beside COMPLETED REPS: a fixed-width slot, kept while the mode has an assist or weight is engaged, so the deck never moves. */
@@ -3885,6 +3926,7 @@ class MainActivity : AppCompatActivity() {
         // Set Control Deck
         binding.tvRepsLabel.setTextColor(p.textMuted)
         binding.tvCompletedReps.setTextColor(p.textPrimary)
+        renderRepCount()
         binding.tvTargetReps.setTextColor(p.textMuted)
         binding.tvLighterReps.setTextColor(p.textMuted)
         binding.btnRepMinus.background = p.elevatedPillDrawable(d, 12f)
@@ -4679,6 +4721,8 @@ class MainActivity : AppCompatActivity() {
 
     private companion object {
         const val SUMMARY_TAG = "summary"
+        /** "L 5 · R 5" against the 52sp count: about 13sp. */
+        const val PER_ARM_TEXT_SCALE = 0.26f
         /** Smallest touch area for a control on the wall screen (AGENTS.md: >= 48dp). */
         const val MIN_TOUCH_TARGET_DP = 48f
         const val STATE_PENDING_SUMMARY = "pr13.pendingSummary"

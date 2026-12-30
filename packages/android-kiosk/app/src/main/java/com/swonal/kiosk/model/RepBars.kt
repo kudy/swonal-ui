@@ -7,10 +7,13 @@ import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /** One counted rep: each cable's peak lifting power in watts (null: no data for it), and whether an assist made it lighter. */
-data class RepBar(val leftWatts: Double?, val rightWatts: Double?, val lighter: Boolean) {
+data class RepBar(val leftWatts: Double?, val rightWatts: Double?, val lighter: Boolean, val arm: Arm? = null) {
     /** Both cables together, or null with no data. */
     val totalWatts: Double? get() = if (leftWatts == null && rightWatts == null) null else (leftWatts ?: 0.0) + (rightWatts ?: 0.0)
 }
+
+/** The one arm that did a rep, for [PerArmCount]. */
+enum class Arm { LEFT, RIGHT }
 
 /** What one arm's half of a rep's slot shows: its bar, the "no reading" outline, or nothing (that arm didn't do the rep). */
 enum class RepHalf { BAR, NO_READING, EMPTY }
@@ -22,7 +25,9 @@ data class RepBarsState(
     val lighterReps: Int = 0,
     val assist: String? = null,
     /** The arms take turns, so the goal is both arms' reps together. */
-    val alternating: Boolean = false
+    val alternating: Boolean = false,
+    /** The lifter corrected the set's count by hand: which arm a rep was is no longer known. */
+    val corrected: Boolean = false
 ) {
     /** Most reps with data used both cables, so one without a reading is missing, not the other arm's turn. */
     private val bothArms = reps.count { it.leftWatts != null && it.rightWatts != null } >
@@ -330,7 +335,18 @@ class RepBarsModel {
         }
     }
 
-    private class Rep(var left: Stroke?, var right: Stroke?, var lighter: Boolean)
+    private class Rep(var left: Stroke?, var right: Stroke?, var lighter: Boolean) {
+        /** The strokes can't be told to be this rep's and no other's. */
+        var unsure = false
+
+        /** The one cable that moved for it; null for both, neither or in doubt. */
+        val arm: Arm?
+            get() = when {
+                unsure || (left == null) == (right == null) -> null
+                left != null -> Arm.LEFT
+                else -> Arm.RIGHT
+            }
+    }
 
     private val left = Cable()
     private val right = Cable()
@@ -342,6 +358,7 @@ class RepBarsModel {
     private var lighterSeen = 0
     /** No rep counted since the weight came on or the set changed: the pull to the start may be among the strokes. */
     private var leadingIn = true
+    private var corrected = false
     private var assist: String? = null
     private var takingTurns = false
     private var dirty = true
@@ -375,7 +392,7 @@ class RepBarsModel {
      */
     fun sync(
         setReps: Int, countedReps: Int, setGeneration: Long, setCountId: Long, lighterReps: Int, lighterAssist: String?,
-        step: RoutineStep?, carriedReps: Int, pausedReps: Int, alternating: Boolean = false
+        step: RoutineStep?, carriedReps: Int, pausedReps: Int, alternating: Boolean = false, adjustment: Int = 0
     ) {
         val stepGoal = step?.targetReps?.takeIf { step.targetSeconds == null || it > 1 }?.takeIf { it > 0 }
 
@@ -395,9 +412,15 @@ class RepBarsModel {
             }
             countId = setCountId
             reps.clear()
+            corrected = false
             lastCounted = 0
             lighterSeen = 0
             leadingIn = true
+            dirty = true
+        }
+        // For the rest of the set, also once a −1 and a +1 cancel out
+        if (adjustment != 0 && !corrected) {
+            corrected = true
             dirty = true
         }
         if (stepGoal != goal || alternating != takingTurns) {
@@ -444,8 +467,8 @@ class RepBarsModel {
     fun state(): RepBarsState {
         if (!dirty) return cached
         dirty = false
-        val bars = reps.map { RepBar(watts(it.left), watts(it.right), it.lighter) }
-        cached = RepBarsState(bars, goal, minOf(lighterSeen, bars.size), assist, takingTurns)
+        val bars = reps.map { RepBar(watts(it.left), watts(it.right), it.lighter, it.arm) }
+        cached = RepBarsState(bars, goal, minOf(lighterSeen, bars.size), assist, takingTurns, corrected)
         return cached
     }
 
@@ -465,7 +488,8 @@ class RepBarsModel {
         var lefts = left.open(leadingIn).filter { it.travel >= shortest }
         var rights = right.open(leadingIn).filter { it.travel >= shortest }
         // Counted before it rose a rep's length, with nothing else to take: the stroke under way is the rep's
-        if (lefts.isEmpty() && rights.isEmpty()) {
+        val early = lefts.isEmpty() && rights.isEmpty()
+        if (early) {
             lefts = listOfNotNull(left.stroke?.takeUnless { it.credited })
             rights = listOfNotNull(right.stroke?.takeUnless { it.credited })
         }
@@ -487,8 +511,10 @@ class RepBarsModel {
             lifts.removeAt(lifts.lastIndex)
         }
         val taken = lifts.takeLast(count)
+        val sure = !early && armsSure(lifts, count)
         taken.forEachIndexed { i, (a, b) ->
             val rep = reps[reps.size - taken.size + i]
+            rep.unsure = !sure
             a?.let {
                 it.credited = true
                 rep.left = it
@@ -500,6 +526,17 @@ class RepBarsModel {
         }
         left.pending.clear()
         right.pending.clear()
+    }
+
+    /**
+     * Whether the newest [count] of [lifts] are certainly the [count] reps. With more lifts than reps, only if it
+     * can't matter which: all the one arm. Before the first count the extra, older ones are the way out to the start
+     * position, when the board reports two reps at once (as it does for reps 1 and 2) or they moved both cables.
+     */
+    private fun armsSure(lifts: List<Pair<Stroke?, Stroke?>>, count: Int): Boolean {
+        if (lifts.size <= count) return true
+        if (leadingIn && (count >= 2 || lifts.dropLast(count).all { it.first != null && it.second != null })) return true
+        return lifts.all { it.first != null && it.second == null } || lifts.all { it.first == null && it.second != null }
     }
 
     /**

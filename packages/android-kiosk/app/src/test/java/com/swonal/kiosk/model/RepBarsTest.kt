@@ -42,7 +42,7 @@ class RepBarsTest {
 
         fun sync() = model.sync(
             tracker.setReps, tracker.countedReps, tracker.generation, tracker.countId, lighter, assist,
-            step, tracker.carriedReps, tracker.pausedReps
+            step, tracker.carriedReps, tracker.pausedReps, adjustment = tracker.adjustment
         )
 
         fun still(frames: Int = 8) = repeat(frames) { frame() }
@@ -432,6 +432,7 @@ class RepBarsTest {
         val l = RepHalf.BAR to RepHalf.EMPTY
         val r = RepHalf.EMPTY to RepHalf.BAR
         assertEquals(listOf(l, r, l, r), halves(g), "${g.reps}")
+        assertEquals(PerArmCount.Counts(2, 2), PerArmCount.of(g, 4))
         assertTrue(rig.state.dropPct!! < 15, "${rig.state.dropPct} ${g.reps}")
         assertEquals(listOf(0, 0, 1, 1), g.slotOf)
     }
