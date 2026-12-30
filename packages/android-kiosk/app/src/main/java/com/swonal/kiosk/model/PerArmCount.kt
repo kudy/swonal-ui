@@ -3,7 +3,7 @@ package com.swonal.kiosk.model
 import java.util.Locale
 
 /**
- * "L 10 · R 10" under the rep count of an alternating move: how the shown count splits between the arms, by
+ * "L 10 · R 10" beside the rep count of an alternating move: how the shown count splits between the arms, by
  * which cable moved for each counted rep ([RepBarsState]). Display only: what is counted, logged and saved
  * stays the total. Anything in doubt shows the total alone.
  */

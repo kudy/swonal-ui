@@ -2,7 +2,6 @@ package com.swonal.kiosk.ui
 
 import android.animation.ObjectAnimator
 import android.text.style.RelativeSizeSpan
-import android.text.style.ForegroundColorSpan
 import android.text.Spanned
 import android.text.SpannableStringBuilder
 import android.animation.ValueAnimator
@@ -2030,7 +2029,6 @@ class MainActivity : AppCompatActivity() {
                 // one the count shown no longer has.
                 launch {
                     repo.lighterRepsFlow.collect { shown ->
-                        binding.tvRepsLabel.text = RepAdjustPolicy.label(repo.setRepAdjustmentFlow.value)
                         renderRepCount()
                         renderLighterReps(shown)
                     }
@@ -2038,8 +2036,8 @@ class MainActivity : AppCompatActivity() {
 
                 // 1b'. The lifter's −1 / +1 correction: named in the label, and it can enable −1 at 0 reps.
                 launch {
-                    repo.setRepAdjustmentFlow.collect { adjustment ->
-                        binding.tvRepsLabel.text = RepAdjustPolicy.label(adjustment)
+                    repo.setRepAdjustmentFlow.collect {
+                        renderRepCount()
                         renderRepAdjust()
                     }
                 }
@@ -2107,7 +2105,7 @@ class MainActivity : AppCompatActivity() {
                         renderRepCount()
                     }
                 }
-                // The split under the count is for alternating moves on handles only
+                // The split under the label is for alternating moves on handles only
                 launch {
                     repo.uiStateFlow.map { perArmApplies(it) }.distinctUntilChanged().collect { renderRepCount() }
                 }
@@ -2371,6 +2369,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun resetHotPathCaches() {
         shownRepCount = null
+        shownRepsLabel = null
         lastRepAdjustButtons = null
         lastWeightCenterInfo = ""
         lastArmSyncKey = ""
@@ -2393,39 +2392,37 @@ class MainActivity : AppCompatActivity() {
     private fun perArmApplies(ui: KioskUiState): Boolean =
         PerArmCount.applies(SidesLabel.sidesOf(ui.activeExercise), ui.activeAccessory)
 
-    /** What [renderRepCount] last showed. */
-    private var shownRepCount: Any? = null
+    /** What [renderRepCount] last showed: the number, and its label with the split. */
+    private var shownRepCount: Int? = null
+    private var shownRepsLabel: Any? = null
 
     /**
      * The set's full-weight reps (the lighter ones show beside them, [renderLighterReps]) and, for an alternating
-     * move, "L 5 · R 5" small under them ([PerArmCount]). The second line is there, blank, while there is nothing to
-     * split, so the deck doesn't move as reps arrive. Both come from here, so the two arms always add up to the
-     * number above them.
+     * move, "L 5 · R 5" under the COMPLETED REPS label ([PerArmCount]). Not under the number: that made the deck
+     * taller and moved +1 as the split grew. The second line is there, blank, while there is nothing to split, so
+     * nothing moves as reps arrive. All of it comes from here, so the two arms always add up to the number.
      */
     private fun renderRepCount() {
         val repo = app.repository
         // Read here, not kept from the last call: this also runs after a theme change, before the count is collected
         val count = repo.lighterRepsFlow.value.fullReps
+        if (count != shownRepCount) {
+            shownRepCount = count
+            binding.tvCompletedReps.text = count.toString()
+        }
+        val label = RepAdjustPolicy.label(repo.setRepAdjustmentFlow.value)
         val applies = perArmApplies(repo.uiStateFlow.value)
         val arms = if (applies) PerArmCount.of(repo.repBarsFlow.value, count) else null
-        val muted = currentPalette.textMuted
-        val key = listOf(count, applies, arms, muted)
-        if (key == shownRepCount) return
-        shownRepCount = key
-        val view = binding.tvCompletedReps
-        if (!applies) {
-            view.text = count.toString()
-            view.contentDescription = null
-            return
-        }
-        val text = SpannableStringBuilder("$count\n").apply {
+        val key = listOf(label, applies, arms)
+        if (key == shownRepsLabel) return
+        shownRepsLabel = key
+        val view = binding.tvRepsLabel
+        view.contentDescription = arms?.let { "$label. ${it.spoken}" }
+        view.text = if (!applies) label else SpannableStringBuilder("$label\n").apply {
             val start = length
             append(arms?.text ?: "\u00A0")
             setSpan(RelativeSizeSpan(PER_ARM_TEXT_SCALE), start, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            setSpan(ForegroundColorSpan(muted), start, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
-        view.text = text
-        view.contentDescription = arms?.let { "$count completed reps. ${it.spoken}" }
     }
 
     /** "+3 Burnout" beside COMPLETED REPS: a fixed-width slot, kept while the mode has an assist or weight is engaged, so the deck never moves. */
@@ -4721,8 +4718,8 @@ class MainActivity : AppCompatActivity() {
 
     private companion object {
         const val SUMMARY_TAG = "summary"
-        /** "L 5 · R 5" against the 52sp count: about 18sp, to read from the handles. */
-        const val PER_ARM_TEXT_SCALE = 0.34f
+        /** "L 5 · R 5" against its 10.5sp label: about 16sp, and with two digits each no wider than the label. */
+        const val PER_ARM_TEXT_SCALE = 1.5f
         /** Smallest touch area for a control on the wall screen (AGENTS.md: >= 48dp). */
         const val MIN_TOUCH_TARGET_DP = 48f
         const val STATE_PENDING_SUMMARY = "pr13.pendingSummary"
