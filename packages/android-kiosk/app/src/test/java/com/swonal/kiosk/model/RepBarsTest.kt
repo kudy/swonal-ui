@@ -29,6 +29,8 @@ class RepBarsTest {
         var exercise = "curl"
         var step: RoutineStep? = null
         var stepIdx = 0
+        var side: Int? = null
+        var sideSet = "set 1"
         private var frames = 0
 
         fun frame() {
@@ -42,7 +44,8 @@ class RepBarsTest {
 
         fun sync() = model.sync(
             tracker.setReps, tracker.countedReps, tracker.generation, tracker.countId, lighter, assist,
-            step, tracker.carriedReps, tracker.pausedReps, adjustment = tracker.adjustment
+            step, tracker.carriedReps, tracker.pausedReps, nowSide = side, nowSideSet = side?.let { sideSet },
+            adjustment = tracker.adjustment
         )
 
         fun still(frames: Int = 8) = repeat(frames) { frame() }
@@ -869,6 +872,71 @@ class RepBarsTest {
             rig.end()
             assertTrue(rig.state.isEmpty)
         }
+    }
+
+    /** Logs the side under way, as the kiosk does: the count ends, then the side moves on. */
+    private fun Rig.log(next: Int, set: String = sideSet) {
+        tracker.reset()
+        sync()
+        side = next
+        sideSet = set
+        board = 0
+        weightOn = false
+        still()
+        weightOn = true
+        still()
+    }
+
+    @Test
+    fun `side 1's bars stay beside side 2's until both are done`() {
+        val rig = Rig().apply { side = 1; still() }
+        repeat(2) { rig.rep(rightBy = 0.0) }
+        assertTrue(rig.state.sides)
+        assertEquals(listOf(1, 1), rig.reps.map { it.side })
+
+        rig.log(next = 2)
+        assertEquals(2 to 0, rig.reps.size to rig.state.count)
+        assertTrue(rig.state.isEmpty && rig.state.shownWatts == null, "side 2 hasn't started")
+
+        // The other arm: its bar goes in side 2's half, whatever cable it used
+        rig.rep(leftBy = 0.0)
+        assertEquals(listOf(1, 1, 2), rig.reps.map { it.side })
+        assertEquals(1, rig.state.count)
+        assertEquals(listOf(0, 1, 0), rig.state.slotOf)
+        assertEquals(RepHalf.EMPTY to RepHalf.BAR, rig.state.half(rig.reps[2], true) to rig.state.half(rig.reps[2], false))
+        assertTrue("side 2" in rig.state.description() && "1 rep." in rig.state.description(), rig.state.description())
+
+        rig.log(next = 1)
+        assertTrue(rig.reps.isEmpty(), "the next set starts clean")
+    }
+
+    @Test
+    fun `either side can go first`() {
+        val rig = Rig().apply { side = 2; still() }
+        rig.rep()
+        rig.log(next = 1)
+        rig.rep()
+        assertEquals(listOf(2, 1), rig.reps.map { it.side })
+        assertEquals(listOf(0, 0), rig.state.slotOf)
+        rig.log(next = 2)
+        assertTrue(rig.reps.isEmpty())
+    }
+
+    @Test
+    fun `a side is never shown beside another set's, nor beside itself`() {
+        val other = Rig().apply { side = 1; still(); rep(); log(next = 2, set = "set 2") }
+        assertTrue(other.reps.isEmpty())
+        val same = Rig().apply { side = 1; still(); rep(); log(next = 1) }
+        assertTrue(same.reps.isEmpty())
+        same.rep()
+        assertEquals(1, same.reps.size)
+    }
+
+    @Test
+    fun `a side's rep with no reading is an outline in its own half`() {
+        val rig = Rig().apply { side = 2; tracker.adjust(1); sync() }
+        val rep = rig.reps.single()
+        assertEquals(RepHalf.EMPTY to RepHalf.NO_READING, rig.state.half(rep, true) to rig.state.half(rep, false))
     }
 
     @Test

@@ -6,8 +6,13 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
-/** One counted rep: each cable's peak lifting power in watts (null: no data for it), and whether an assist made it lighter. */
-data class RepBar(val leftWatts: Double?, val rightWatts: Double?, val lighter: Boolean, val arm: Arm? = null) {
+/**
+ * One counted rep: each cable's peak lifting power in watts (null: no data for it), and whether an assist made it lighter.
+ * On a per-side set [side] is 1 or 2 and takes the place of the arm: its watts are in that half, whatever cable it used.
+ */
+data class RepBar(
+    val leftWatts: Double?, val rightWatts: Double?, val lighter: Boolean, val arm: Arm? = null, val side: Int? = null
+) {
     /** Both cables together, or null with no data. */
     val totalWatts: Double? get() = if (leftWatts == null && rightWatts == null) null else (leftWatts ?: 0.0) + (rightWatts ?: 0.0)
 }
@@ -27,14 +32,22 @@ data class RepBarsState(
     /** The arms take turns, so the goal is both arms' reps together. */
     val alternating: Boolean = false,
     /** The lifter corrected the set's count by hand: which arm a rep was is no longer known. */
-    val corrected: Boolean = false
+    val corrected: Boolean = false,
+    /** A per-side set: the halves are Side 1 and Side 2, not the arms. */
+    val sides: Boolean = false,
+    /** How many of [reps], the first ones, are the side done before this one: drawn, not counted. */
+    val otherSideReps: Int = 0
 ) {
+    /** The reps of the set being counted. */
+    val count: Int get() = reps.size - otherSideReps
+
     /** Most reps with data used both cables, so one without a reading is missing, not the other arm's turn. */
     private val bothArms = reps.count { it.leftWatts != null && it.rightWatts != null } >
         reps.count { (it.leftWatts == null) != (it.rightWatts == null) }
 
     /** The left ([left]) or right half of [rep]'s slot. */
     fun half(rep: RepBar, left: Boolean): RepHalf = when {
+        rep.side != null && left != (rep.side == 1) -> RepHalf.EMPTY
         (if (left) rep.leftWatts else rep.rightWatts) != null -> RepHalf.BAR
         bothArms || rep.totalWatts == null -> RepHalf.NO_READING
         else -> RepHalf.EMPTY
@@ -72,7 +85,7 @@ data class RepBarsState(
         return maxOf(planned, (slotOf.maxOrNull() ?: -1) + 1)
     }
 
-    val lastRep: RepBar? get() = reps.lastOrNull()
+    val lastRep: RepBar? get() = if (count > 0) reps.last() else null
 
     /** The newest rep's watts, or null with no data or a cable's reading missing: half a rep's isn't its power. */
     val shownWatts: Double?
@@ -95,16 +108,16 @@ data class RepBarsState(
             return ((1.0 - last / best) * 100.0).roundToInt().coerceAtLeast(0)
         }
 
-    val isEmpty: Boolean get() = reps.isEmpty()
+    val isEmpty: Boolean get() = count == 0
 
     /** The card in words, for TalkBack. */
     fun description(): String {
         if (isEmpty) return "Rep power. Ready."
-        val arm = lastRep?.let { soloArm(it) }?.let { ", $it arm," }.orEmpty()
+        val arm = lastRep?.let { rep -> rep.side?.let { "side $it" } ?: soloArm(rep)?.let { "$it arm" } }?.let { ", $it," }.orEmpty()
         val last = shownWatts?.let { "last rep$arm ${it.roundToInt()} watts" } ?: "no power reading for the last rep"
         val drop = dropPct?.let { ", $it percent under the best" }.orEmpty()
-        val noun = if (reps.size == 1 && goal == null) "rep" else "reps"
-        val count = "${reps.size}" + goal?.let { " of $it" }.orEmpty() + " $noun"
+        val noun = if (count == 1 && goal == null) "rep" else "reps"
+        val count = "$count" + goal?.let { " of $it" }.orEmpty() + " $noun"
         return "Rep power, $last$drop. $count."
     }
 
@@ -177,6 +190,7 @@ object RepBarColors {
  * - The list follows the counter's held count: a new set or a new count starts it again, a −1 drops the newest.
  *   Whether a new count goes on from the held one is the counter's call ([SetRepTracker.pausedReps] > 0, today a
  *   paused routine set): then the bars stay, and whatever it continues later does the same here.
+ * - On a per-side set, the side lifted first stays beside the other one until that one ends too.
  *
  * Pure Kotlin, so it runs in JVM unit tests. Not thread-safe: SwonalRepository calls it under its telemetry lock.
  */
@@ -361,6 +375,15 @@ class RepBarsModel {
     private var corrected = false
     private var assist: String? = null
     private var takingTurns = false
+    /** The side now being lifted (1 or 2) and the set both sides belong to; null when the set isn't per side. */
+    private var side: Int? = null
+    private var sideSet: String? = null
+    /** What [reps] were lifted as: the side can move on before the count ends. */
+    private var repsSide: Int? = null
+    private var repsSideSet: String? = null
+    /** The side of [otherSideSet] that ended first, kept until the other one ends. */
+    private var otherSide: List<RepBar> = emptyList()
+    private var otherSideSet: String? = null
     private var dirty = true
     private var cached = RepBarsState.EMPTY
 
@@ -388,11 +411,13 @@ class RepBarsModel {
 
     /**
      * The rep counter after it took a frame or a tap (SetRepTracker's and AssistedRepTracker's values), and the
-     * routine step ([step], null in Free Lift). [alternating]: the arms take turns, one handle each.
+     * routine step ([step], null in Free Lift). [alternating]: the arms take turns, one handle each. [nowSide]: the
+     * side being lifted on a per-side set, and [nowSideSet] names the set its two sides make.
      */
     fun sync(
         setReps: Int, countedReps: Int, setGeneration: Long, setCountId: Long, lighterReps: Int, lighterAssist: String?,
-        step: RoutineStep?, carriedReps: Int, pausedReps: Int, alternating: Boolean = false, adjustment: Int = 0
+        step: RoutineStep?, carriedReps: Int, pausedReps: Int, alternating: Boolean = false,
+        nowSide: Int? = null, nowSideSet: String? = null, adjustment: Int = 0
     ) {
         val stepGoal = step?.targetReps?.takeIf { step.targetSeconds == null || it > 1 }?.takeIf { it > 0 }
 
@@ -411,6 +436,7 @@ class RepBarsModel {
                 generation = setGeneration
             }
             countId = setCountId
+            endSide()
             reps.clear()
             corrected = false
             lastCounted = 0
@@ -428,6 +454,11 @@ class RepBarsModel {
             takingTurns = alternating
             dirty = true
         }
+        if (nowSide != side || nowSideSet != sideSet) {
+            side = nowSide
+            sideSet = nowSideSet
+            dirty = true
+        }
 
         val counted = (countedReps - lastCounted).coerceAtLeast(0)
         lastCounted = countedReps
@@ -438,6 +469,10 @@ class RepBarsModel {
         }
         if (reps.size < total) {
             val added = total - reps.size
+            if (reps.isEmpty()) {
+                repsSide = side
+                repsSideSet = sideSet
+            }
             val lighter = (lighterReps - lighterSeen).coerceIn(0, added)
             for (i in 0 until added) reps.add(Rep(null, null, i >= added - lighter))
             credit(minOf(counted, added))
@@ -467,9 +502,32 @@ class RepBarsModel {
     fun state(): RepBarsState {
         if (!dirty) return cached
         dirty = false
-        val bars = reps.map { RepBar(watts(it.left), watts(it.right), it.lighter, it.arm) }
-        cached = RepBarsState(bars, goal, minOf(lighterSeen, bars.size), assist, takingTurns, corrected)
+        val bars = reps.map(::bar)
+        val shownSide = if (reps.isEmpty()) side else repsSide
+        val other = otherSide.takeIf { shownSide != null && otherSideSet == (if (reps.isEmpty()) sideSet else repsSideSet) }
+            ?.takeIf { it.firstOrNull()?.side != shownSide }.orEmpty()
+        cached = RepBarsState(
+            other + bars, goal, minOf(lighterSeen, bars.size), assist, takingTurns, corrected, shownSide != null, other.size
+        )
         return cached
+    }
+
+    private fun bar(rep: Rep): RepBar {
+        val both = RepBar(watts(rep.left), watts(rep.right), rep.lighter, rep.arm)
+        return when (repsSide) {
+            1 -> RepBar(both.totalWatts, null, rep.lighter, side = 1)
+            2 -> RepBar(null, both.totalWatts, rep.lighter, side = 2)
+            else -> both
+        }
+    }
+
+    /** The count of [reps] ends: a set's first side is kept for beside the second, whose end ends both. */
+    private fun endSide() {
+        if (reps.isEmpty()) return
+        val done = reps.map(::bar).takeIf { repsSide != null }.orEmpty()
+        val completes = otherSide.isNotEmpty() && otherSideSet == repsSideSet && otherSide.first().side != repsSide
+        otherSide = if (completes) emptyList() else done
+        otherSideSet = repsSideSet
     }
 
     private fun watts(stroke: Stroke?): Double? = stroke?.peakWatts?.takeIf { it > 0.0 }

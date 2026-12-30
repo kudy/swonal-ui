@@ -42,6 +42,11 @@ object PerSide {
             from.blockIndex == to.blockIndex && from.itemIndex == to.itemIndex &&
             from.setNumber == to.setNumber && from.exerciseId == to.exerciseId
 
+    /** Names the set two sides make: the same for Side 1 and Side 2 of a routine set, or of a Free Lift move. */
+    fun setName(userId: String?, step: RoutineStep?, exerciseId: String?): String =
+        if (step == null) "$userId:$exerciseId"
+        else "$userId:${step.exerciseId}:${step.blockIndex}:${step.itemIndex}:${step.setNumber}"
+
     /**
      * Whether a set logged on [side] keeps the lifter's Work-In turn: Side 1 does, so each partner does
      * both sides of a one-side set before the rotation hands over (after Side 2). Any other set rotates.

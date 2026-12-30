@@ -27,7 +27,7 @@ import kotlin.math.roundToInt
 /**
  * The optional "Rep bars" card: on the left "REP POWER", the newest rep's watts and how far it is under the
  * best; on the right one slot per rep up to the goal, each with a left and a right half
- * ([RepBarsState.half]), so each arm reads on its own.
+ * ([RepBarsState.half]), so each arm reads on its own. On a per-side set the halves are Side 1 and Side 2.
  * Lighter reps are hollow and dashed, the dashed line is the tallest bar. It only draws [RepBarsState]; its
  * height is fixed ([R.dimen.kiosk_rep_bars_height]), so the screen doesn't move as reps arrive.
  */
@@ -117,8 +117,8 @@ class RepBarsView @JvmOverloads constructor(
 
     fun update(newState: RepBarsState) {
         if (newState == state) return
-        val before = state.reps.size
-        val after = newState.reps.size
+        val before = state.count
+        val after = newState.count
         state = newState
         scale = newState.scaleWatts
         wattsText = newState.shownWatts?.roundToInt()?.toString()
@@ -141,8 +141,8 @@ class RepBarsView @JvmOverloads constructor(
 
     private fun countText(s: RepBarsState): String {
         val assisted = s.assist
-        if (s.lighterReps > 0 && assisted != null) return "${s.reps.size - s.lighterReps} +${s.lighterReps} ${ModeCombos.label(assisted)}"
-        return s.goal?.let { "${s.reps.size} / $it" } ?: s.reps.size.toString()
+        if (s.lighterReps > 0 && assisted != null) return "${s.count - s.lighterReps} +${s.lighterReps} ${ModeCombos.label(assisted)}"
+        return s.goal?.let { "${s.count} / $it" } ?: s.count.toString()
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -171,7 +171,8 @@ class RepBarsView @JvmOverloads constructor(
 
     private fun drawReps(canvas: Canvas, left: Float, right: Float) {
         val labelY = dp(TITLE_Y)
-        drawLabel(canvas, RIGHT_LABEL, rightColor, drawLabel(canvas, LEFT_LABEL, leftColor, left, labelY), labelY)
+        val next = drawLabel(canvas, if (state.sides) SIDE_1_LABEL else LEFT_LABEL, leftColor, left, labelY)
+        drawLabel(canvas, if (state.sides) SIDE_2_LABEL else RIGHT_LABEL, rightColor, next, labelY)
         countPaint.color = palette.textPrimary
         canvas.drawText(countText, right, labelY, countPaint)
 
@@ -248,6 +249,8 @@ class RepBarsView @JvmOverloads constructor(
         const val TITLE = "REP POWER"
         const val LEFT_LABEL = "LEFT"
         const val RIGHT_LABEL = "RIGHT"
+        const val SIDE_1_LABEL = "SIDE 1"
+        const val SIDE_2_LABEL = "SIDE 2"
         const val PAD_H = 16f
         const val PAD_V = 10f
         const val INFO_W = 130f

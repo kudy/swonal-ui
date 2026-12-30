@@ -4654,11 +4654,14 @@ class SwonalRepository(
             _lighterRepsFlow.value = AssistedRepTracker.Shown(full, lighter, assist, slot)
         }
         val ui = _uiStateFlow.value
+        val step = ui.currentStep
+        val side = step?.side ?: ui.freeLiftSideShown
         repBars.sync(
             setRepTracker.setReps, setRepTracker.countedReps, setRepTracker.generation, setRepTracker.countId,
-            lighter, assist, ui.currentStep, setRepTracker.carriedReps, setRepTracker.pausedReps,
+            lighter, assist, step, setRepTracker.carriedReps, setRepTracker.pausedReps,
             SidesLabel.sidesOf(ui.activeExercise) == ExerciseFields.SIDES_ALTERNATING &&
                 ui.activeAccessory.equals(Accessories.HANDLES, ignoreCase = true),
+            side, if (side != null) PerSide.setName(ui.activeUser?.id, step, ui.activeExerciseId) else null,
             setRepTracker.adjustment
         )
         _repBarsFlow.value = repBars.state()
