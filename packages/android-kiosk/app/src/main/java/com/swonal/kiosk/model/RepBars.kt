@@ -530,12 +530,12 @@ class RepBarsModel {
 
     /**
      * Whether the newest [count] of [lifts] are certainly the [count] reps. With more lifts than reps, only if it
-     * can't matter which: all the one arm. Before the first count the extra, older ones are the way out to the start
-     * position, when the board reports two reps at once (as it does for reps 1 and 2) or they moved both cables.
+     * can't matter which: all the one arm. Before the first count, extra, older ones that moved both cables are the
+     * way out to the start position; one arm's may be a rep the board missed.
      */
     private fun armsSure(lifts: List<Pair<Stroke?, Stroke?>>, count: Int): Boolean {
         if (lifts.size <= count) return true
-        if (leadingIn && (count >= 2 || lifts.dropLast(count).all { it.first != null && it.second != null })) return true
+        if (leadingIn && lifts.dropLast(count).all { it.first != null && it.second != null }) return true
         return lifts.all { it.first != null && it.second == null } || lifts.all { it.first == null && it.second != null }
     }
 

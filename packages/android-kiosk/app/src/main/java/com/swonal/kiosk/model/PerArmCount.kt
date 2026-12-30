@@ -17,11 +17,11 @@ object PerArmCount {
 
     /**
      * Left and right reps of [shown], the count on screen, or null when only the total may show: no reps, the set
-     * was corrected by hand, a rep without one clear arm, or the two not adding up to [shown] (reps an assist made
-     * lighter are counted beside it).
+     * was corrected by hand, a rep without one clear arm, reps an assist made lighter (counted beside [shown]), or
+     * the two not adding up to it.
      */
     fun of(state: RepBarsState, shown: Int): Counts? {
-        if (state.corrected || shown <= 0 || state.reps.size != shown) return null
+        if (state.corrected || state.lighterReps > 0 || shown <= 0 || state.reps.size != shown) return null
         val left = state.reps.count { it.arm == Arm.LEFT }
         val right = state.reps.count { it.arm == Arm.RIGHT }
         return if (left + right == shown) Counts(left, right) else null

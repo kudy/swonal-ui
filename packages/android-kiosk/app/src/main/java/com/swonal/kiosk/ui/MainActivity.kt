@@ -2390,7 +2390,6 @@ class MainActivity : AppCompatActivity() {
         lastPartnerKey = ""
     }
 
-    /** The set's full-weight reps; the lighter ones show beside them ([renderLighterReps]). */
     private fun perArmApplies(ui: KioskUiState): Boolean =
         PerArmCount.applies(SidesLabel.sidesOf(ui.activeExercise), ui.activeAccessory)
 
@@ -2398,9 +2397,10 @@ class MainActivity : AppCompatActivity() {
     private var shownRepCount: Any? = null
 
     /**
-     * The completed reps and, for an alternating move, "L 5 · R 5" small under them ([PerArmCount]). The second
-     * line is there, blank, while there is nothing to split, so the deck doesn't move as reps arrive. Both come
-     * from here, so the two arms always add up to the number above them.
+     * The set's full-weight reps (the lighter ones show beside them, [renderLighterReps]) and, for an alternating
+     * move, "L 5 · R 5" small under them ([PerArmCount]). The second line is there, blank, while there is nothing to
+     * split, so the deck doesn't move as reps arrive. Both come from here, so the two arms always add up to the
+     * number above them.
      */
     private fun renderRepCount() {
         val repo = app.repository
@@ -4721,8 +4721,8 @@ class MainActivity : AppCompatActivity() {
 
     private companion object {
         const val SUMMARY_TAG = "summary"
-        /** "L 5 · R 5" against the 52sp count: about 13sp. */
-        const val PER_ARM_TEXT_SCALE = 0.26f
+        /** "L 5 · R 5" against the 52sp count: about 18sp, to read from the handles. */
+        const val PER_ARM_TEXT_SCALE = 0.34f
         /** Smallest touch area for a control on the wall screen (AGENTS.md: >= 48dp). */
         const val MIN_TOUCH_TARGET_DP = 48f
         const val STATE_PENDING_SUMMARY = "pr13.pendingSummary"

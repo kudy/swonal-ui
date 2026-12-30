@@ -160,6 +160,36 @@ class PerArmCountTest {
     }
 
     @Test
+    fun `a lift the board missed before its 0 to 2 shows the total only, at the start and after a pause`() {
+        for (last in listOf<Rig.(Int) -> Unit>({ l(it) }, { r(it) })) {
+            val start = rig()
+            start.l()
+            start.r()
+            start.last(2)
+            assertNull(start.arms())
+
+            val resumed = rig(goal = 20)
+            resumed.l(1)
+            resumed.r(2)
+            resumed.pause()
+            assertEquals(1 to 1, resumed.arms())
+            resumed.l()
+            resumed.r()
+            resumed.last(2)
+            assertNull(resumed.arms())
+        }
+    }
+
+    @Test
+    fun `both handles pulled out to the start position before the first reps are no rep`() {
+        val rig = rig()
+        rig.rep(l = 200.0, r = 200.0)
+        rig.l()
+        rig.r(2)
+        assertEquals(1 to 1, rig.arms())
+    }
+
+    @Test
     fun `a correction by hand hides the split for the rest of the set, also when it cancels out`() {
         for (taps in listOf(listOf(1), listOf(-1), listOf(1, -1), listOf(-1, 1))) {
             val rig = rig()
@@ -206,7 +236,11 @@ class PerArmCountTest {
         rig.rep(r = 100.0, counts = 2, asLighter = true)
         // The card's number is the full reps (1), with "+1 Burnout" beside it
         assertNull(rig.arms(shown = 1))
-        assertEquals(1 to 1, rig.arms(shown = 2))
+        assertNull(rig.arms(shown = 2))
+        // The first rep was lighter: its arm is never shown for the one full rep, whichever flow comes first
+        val first = rig()
+        first.rep(l = 100.0, counts = 1, asLighter = true)
+        assertNull(first.arms(shown = 1))
     }
 
     @Test
