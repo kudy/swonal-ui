@@ -165,7 +165,7 @@ class WhenLayoutTest {
             val r = ok(changed)
             assertEquals(ok(text).warnings, r.warnings)
             val drawn = ScreenArrangement.of(r.layout)
-            val rules = widgets.associateWith { setOf(WhenCondition.EVEN_LIFT) }
+            val rules: Map<WidgetKey, Set<WhenCondition>> = widgets.associateWith { setOf(WhenCondition.EVEN_LIFT) }
             when (plain) {
                 is ScreenArrangement.Result.Parts -> {
                     assertEquals(emptyMap<Any, Any>(), plain.rules)

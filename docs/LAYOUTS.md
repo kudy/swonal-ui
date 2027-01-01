@@ -239,9 +239,39 @@ The file check reads all of these names. Everything but `classic`, `middle`, `so
 | `music` | What's playing, and controls | `bar` | `upper`, `lower`, `bottom` | 480 x 48 |
 | `audio` | Volume and Voice | `bar`, `button` | `bar`: `upper`, `lower`, `bottom`; `button`: `top` | 480 x 48, 48 x 48 |
 | `coach` | AI coach | `bar` | `upper`, `lower`, `bottom` | 360 x 48 |
+| `number` | A live reading as a number | `number` | `upper`, `lower`, `bottom` | 120 x 60 |
+| `bar` | One or two live readings as bars | `bar` | `upper`, `lower`, `bottom` | 200 x 36 |
 <!-- /GENERATED:optional -->
 
 Some widgets decide for themselves when they have something to show: music only while something plays, the coach only once it's set up, the program strip only in a program, the routine progress card only in a routine. A layout can't pick the `compact` version of `progress` yet; each lifter can, in Settings. A layout gives them a spot, not a rule.
+
+### Numbers and bars
+
+`number` shows one live reading as a big number. `bar` shows one or two as bars. `of` says which, and `label` (1 to 16 characters) is optional:
+
+```
+{ "widget": "number", "of": "speed", "label": "Velocity" }
+{ "widget": "bar", "of": ["left.speed", "right.speed"] }
+```
+
+<!-- GENERATED:channels -->
+| Channel | Shows | Label without one | A bar is full at |
+| --- | --- | --- | --- |
+| `speed` | Live speed | Speed | This set's best |
+| `speed.best` | The best of this set | Best speed | This set's best |
+| `speed.drop` | How far the last rep fell below the first, % | Speed drop | 100% |
+| `left.speed` | The left arm's speed | Left speed | This set's best, or the faster arm |
+| `right.speed` | The right arm's speed | Right speed | This set's best, or the faster arm |
+| `balance` | How far apart the two cables are, the Δ of the balance strip | Balance Δ | 80, where the strip calls it critical |
+| `heart-rate` | Heart rate from a wearable, bpm | Heart rate | The lifter's max heart rate |
+<!-- /GENERATED:channels -->
+
+- You can use `number` and `bar` more than once, with another `of` each time. Each can have its own `when`.
+- Two bars are on one scale, so their lengths compare. The two channels must measure the same thing.
+- Speeds are in your unit, cm/s or in/s.
+- With no live reading a number shows "–", and a bar is empty with "–" beside its label.
+- The size comes from the file, so nothing moves when a value changes. A bar of two is 54 dp high.
+- A channel this swonal doesn't have only gets a warning, and the widget is skipped.
 
 ### Not in the app yet
 
@@ -252,7 +282,7 @@ You can't use these in a file yet. *PR* means someone has built it. *Idea* means
 | `arm-setup`, version `dots` | Arm dots along the `edges` at `setup` (#438) | PR |
 | `arm-setup`, more versions | A wave (#448), a setup video (ei8htb8ll) | PR, Idea |
 | `symmetry`, inside the weight control | Left/right balance as an arc (#455, #458) | PR |
-| `speed`, as numbers | Three numbers (#458) | PR |
+| `speed`, as numbers | Three numbers in one widget (#458). Single ones are [numbers](#numbers-and-bars) | PR |
 | `heart-rate`, small | Only the number | Idea |
 | `music`, small | Cover and title | Idea |
 | `progress`, more versions | A thin line (#455), also in #458 | PR |
@@ -349,7 +379,7 @@ A file with a mistake is refused, with a reason you can act on:
 It lists every mistake it finds: first those in the names and the shape of the file, and once those are right, the rest. It checks that:
 
 - names exist, and each widget can go in that area
-- required widgets are there at their moments, and no widget is there twice
+- required widgets are there at their moments, and no widget is there twice (a `number` or `bar` only with the same `of`)
 - rows fit side by side, and the rows with required widgets leave the weight control large enough
 - the file is plain JSON without comments, at most 32 KiB
 
@@ -376,7 +406,7 @@ A `when` that is an empty list, a number, or true or false refuses the file.
 ## Looking ahead
 
 - **Next:** themes, layouts, and widgets built in PRs. Each widget declares its name, level, versions, smallest size and areas, which is what a marketplace and a drag-and-drop editor need.
-- **Later:** read-only widgets written in JSON. They would tie approved numbers (weight, reps, cable travel, speed, heart rate, rest left) to safe shapes (number, bar, arc, small graph, label) in theme colors, with no code.
+- **Later:** read-only widgets written in JSON. They would tie approved numbers (weight, reps, cable travel, speed, heart rate, rest left) to safe shapes (arc, small graph and more) in theme colors, with no code. A first step is here: [numbers and bars](#numbers-and-bars). Weight, reps, cable travel and rest left aren't channels yet.
 - **Always separate:** outside services (Home Assistant, wearables, music, AI coaches) stay optional adapters that talk over standard APIs, outside the motor loop.
 
 ## Something you want is missing?

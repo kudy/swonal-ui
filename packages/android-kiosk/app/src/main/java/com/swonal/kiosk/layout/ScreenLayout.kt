@@ -11,10 +11,14 @@ sealed class LayoutItem {
     data class Widget(
         val widget: LayoutWidget,
         val version: WidgetVersion = widget.defaultVersion,
-        val whenAll: Set<WhenCondition> = emptySet()
+        val whenAll: Set<WhenCondition> = emptySet(),
+        /** A renderer's channels and label; none for other widgets. */
+        val of: List<LayoutChannel> = emptyList(),
+        val label: String? = null
     ) : LayoutItem() {
-        override val minWidthDp: Int get() = version.minWidthDp
-        override val minHeightDp: Int get() = version.minHeightDp
+        override val minWidthDp: Int get() = if (widget.repeats) ValueSize.width(this) else version.minWidthDp
+        override val minHeightDp: Int get() = if (widget.repeats) ValueSize.height(this) else version.minHeightDp
+        val key: WidgetKey get() = if (widget.repeats) ValueKey(widget, of) else widget
     }
 
     /** A button named [label] that opens [opens]; those are one tap away, not on the screen. */
@@ -128,19 +132,19 @@ data class ScreenLayout(
     val freeLift: LayoutScreens = guided.with(freeLiftChanges)
 
     /** The different `when`s each widget has across all places and moments; none, as in a panel, counts as an empty one. */
-    private fun ruleSets(): Map<LayoutWidget, List<Set<WhenCondition>>> =
+    private fun ruleSets(): Map<WidgetKey, List<Set<WhenCondition>>> =
         listOf(guided, freeLift)
             .flatMap { screens -> LayoutMoment.values().flatMap { screens.at(it).items } }
             .flatMap { it.reached }
-            .groupBy({ it.widget }, { it.whenAll })
+            .groupBy({ it.key }, { it.whenAll })
             .mapValues { it.value.distinct() }
 
     /** The `when` to draw for each widget that has one. A widget has one view, so only one that is the same everywhere. */
-    val rules: Map<LayoutWidget, Set<WhenCondition>>
+    val rules: Map<WidgetKey, Set<WhenCondition>>
         get() = ruleSets().mapNotNull { (widget, sets) -> sets.singleOrNull()?.takeIf { it.isNotEmpty() }?.let { widget to it } }.toMap()
 
     /** Widgets whose `when` differs between places or moments: not drawn, so they are always shown. */
-    val mixedRules: List<LayoutWidget> get() = ruleSets().filterValues { it.size > 1 }.keys.toList()
+    val mixedRules: List<WidgetKey> get() = ruleSets().filterValues { it.size > 1 }.keys.toList()
 
     /** This layout with no `when` anywhere: what is checked and placed, so a rule can't move or resize anything. */
     fun withoutRules(): ScreenLayout =

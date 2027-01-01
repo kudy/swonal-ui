@@ -18,9 +18,11 @@ import com.swonal.kiosk.layout.PlanRow
 import com.swonal.kiosk.layout.ScreenArrangement
 import com.swonal.kiosk.layout.ScreenPlan
 import com.swonal.kiosk.layout.TodayBox
+import com.swonal.kiosk.layout.ValueState
 import com.swonal.kiosk.ui.views.LayoutBox
 import com.swonal.kiosk.ui.views.LayoutRowBox
 import com.swonal.kiosk.ui.views.RuleGate
+import com.swonal.kiosk.ui.views.ValueView
 
 /**
  * Builds the rows of a [ScreenPlan] out of the views the activity already has: they move, so everything bound to them
@@ -51,6 +53,7 @@ internal class WorkoutScreenBuilder(private val binding: ActivityKioskBinding, p
     private var exerciseAnchor: View? = null
     private var armDemo: ArmDemoCell? = null
     private val panels = mutableListOf<WidgetPanel>()
+    private val values = mutableListOf<ValueView>()
 
     private fun parentOf(view: View) = view.parent as View
 
@@ -90,7 +93,8 @@ internal class WorkoutScreenBuilder(private val binding: ActivityKioskBinding, p
             cards = cards,
             exerciseAnchor = exerciseAnchor,
             armDemo = armDemo,
-            panels = panels
+            panels = panels,
+            values = values.takeIf { it.isNotEmpty() }?.let { ValueHost(it) }
         )
     }
 
@@ -161,7 +165,7 @@ internal class WorkoutScreenBuilder(private val binding: ActivityKioskBinding, p
                     return@forEach
                 }
                 val widget = item.widget
-                val unit = unit(widget, fullWidth = columns.size == 1, version = item.version.id, demoAfter = row.demoAfter)
+                val unit = unit(widget, fullWidth = columns.size == 1, version = item.version.id, demoAfter = row.demoAfter, item = item)
                 keepHeight(unit, item, columns.size == 1, folds = row.foldRank != null)
                 column.addView(unit, LayoutParams(match, wrap))
                 if (widget == LayoutWidget.EXERCISE) exerciseAnchor = card
@@ -189,7 +193,9 @@ internal class WorkoutScreenBuilder(private val binding: ActivityKioskBinding, p
         // Balance and speed are one strip.
         val strip = LayoutWidget.SYMMETRY in widgets && LayoutWidget.SPEED in widgets
         spec.opens.filterNot { strip && it.widget == LayoutWidget.SPEED }.forEach { item ->
-            content.addView(unit(item.widget, fullWidth = true, version = item.version.id, inPanel = true), LayoutParams(match, wrap))
+            content.addView(
+                unit(item.widget, fullWidth = true, version = item.version.id, inPanel = true, item = item), LayoutParams(match, wrap)
+            )
         }
         val button = TextView(context).apply {
             text = spec.label
@@ -247,7 +253,8 @@ internal class WorkoutScreenBuilder(private val binding: ActivityKioskBinding, p
         fullWidth: Boolean,
         version: String = widget.defaultVersion.id,
         demoAfter: Boolean = false,
-        inPanel: Boolean = false
+        inPanel: Boolean = false,
+        item: LayoutItem.Widget? = null
     ): LayoutBox {
         val box = LayoutBox(context).apply { orientation = LinearLayout.VERTICAL }
         fun horizontal() {
@@ -386,6 +393,12 @@ internal class WorkoutScreenBuilder(private val binding: ActivityKioskBinding, p
                 take(binding.btnSwocial, width = binding.btnSwocial.layoutParams.width)
                 take(binding.btnHistory, width = binding.btnHistory.layoutParams.width)
                 take(binding.btnQuickPrefs, width = binding.btnQuickPrefs.layoutParams.width)
+            }
+            // Views of their own, as high as the layout counts them.
+            LayoutWidget.NUMBER, LayoutWidget.BAR -> {
+                val view = ValueView(context, ValueState(item!!))
+                values += view
+                box.addView(view, LayoutParams(match, dp(item.minHeightDp)))
             }
             // These stay where today's screen has them: a layout that moves one isn't built (ScreenArrangement).
             LayoutWidget.REST, LayoutWidget.CABLE_BARS, LayoutWidget.LIFTER, LayoutWidget.STATUS ->

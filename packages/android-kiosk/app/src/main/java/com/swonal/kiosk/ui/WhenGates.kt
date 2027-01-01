@@ -3,6 +3,8 @@ package com.swonal.kiosk.ui
 import android.view.View
 import com.swonal.kiosk.databinding.ActivityKioskBinding
 import com.swonal.kiosk.layout.LayoutWidget
+import com.swonal.kiosk.layout.ValueKey
+import com.swonal.kiosk.layout.WidgetKey
 import com.swonal.kiosk.layout.WhenCondition
 import com.swonal.kiosk.layout.WhenRules
 import com.swonal.kiosk.ui.views.RuleGate
@@ -13,12 +15,19 @@ import com.swonal.kiosk.ui.views.RuleGate
  */
 class WhenGates(
     binding: ActivityKioskBinding,
-    rules: Map<LayoutWidget, Set<WhenCondition>>,
-    armDemo: ArmDemoCell?
+    rules: Map<WidgetKey, Set<WhenCondition>>,
+    armDemo: ArmDemoCell?,
+    values: ValueHost? = null
 ) {
     val rules = WhenRules(rules)
     private val gates: Array<List<RuleGate>> = Array(this.rules.widgets.size) { i ->
-        views(binding, this.rules.widgets[i], armDemo).map { view ->
+        val key = this.rules.widgets[i]
+        val own = when (key) {
+            is LayoutWidget -> views(binding, key, armDemo)
+            // A renderer has no view of today's screen: the ones built for it.
+            is ValueKey -> values?.views(key).orEmpty()
+        }
+        own.map { view ->
             // The main column folds its rows by the view that is its child.
             RuleGate(view).also { binding.mainColumn.replaceRow(view, it) }
         }
@@ -54,5 +63,7 @@ class WhenGates(
         LayoutWidget.EXERCISE, LayoutWidget.REPS, LayoutWidget.LOG_SET, LayoutWidget.REST, LayoutWidget.WEIGHT_STEPS,
         LayoutWidget.MODES, LayoutWidget.ATTACHMENT, LayoutWidget.NAVIGATE, LayoutWidget.FINISH, LayoutWidget.LIFTER,
         LayoutWidget.STATUS, LayoutWidget.MENU, LayoutWidget.CABLE_BARS -> error("${widget.id} can't have a rule")
+        // Keyed by what they show ([ValueKey]).
+        LayoutWidget.NUMBER, LayoutWidget.BAR -> error("${widget.id} is told apart by its `of`")
     }
 }

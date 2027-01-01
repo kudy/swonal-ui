@@ -139,7 +139,7 @@ object ScreenLayoutCodec {
             val broken = ScreenLayoutChecker.problems(placed)
             return if (broken.isEmpty()) {
                 layout.mixedRules.forEach {
-                    warnings += "`${it.id}` has a different `when` in different places or moments, which isn't drawn yet, so it is always shown."
+                    warnings += "${it.said} has a different `when` in different places or moments, which isn't drawn yet, so it is always shown."
                 }
                 LayoutParseResult.Ok(layout, warnings.toList() + ScreenLayoutChecker.warnings(placed))
             } else {
@@ -358,7 +358,11 @@ object ScreenLayoutCodec {
          */
         private fun widget(element: JsonElement, where: String, area: LayoutArea?): LayoutItem.Widget? {
             val obj = element as? JsonObject
-            if (obj != null) ignoredKeys(obj, setOf("widget", "version", "when"), where, obj["widget"].text())
+            if (obj != null) {
+                val renderer = LayoutWidget.fromId(obj["widget"].text().orEmpty())?.repeats == true
+                val known = setOf("widget", "version", "when") + if (renderer) setOf("of", "label") else emptySet()
+                ignoredKeys(obj, known, where, obj["widget"].text())
+            }
             val id = (if (obj != null) obj["widget"] else element).text()
                 ?: return problem("$where: each entry is a widget's name, `{ \"widget\": …, \"version\": … }` or `{ \"panel\": …, \"opens\": [ … ] }`.", null)
             if (id in WEIGHT_NAMES) {
@@ -370,8 +374,16 @@ object ScreenLayoutCodec {
                     closest(id, LayoutWidget.values().map { it.id })
                 return null
             }
+            var of = emptyList<LayoutChannel>()
+            var label: String? = null
+            if (widget.repeats) {
+                of = channels(obj?.get("of"), widget, where) ?: return null
+                if (obj != null && !isAbsent(obj["label"])) {
+                    label = label(obj["label"], "$where: the label of `$id`", MAX_LABEL_LENGTH).takeIf { it.isNotEmpty() }
+                }
+            }
             val rule = if (obj == null || isAbsent(obj["when"])) emptySet() else rule(obj.getValue("when"), widget, area, where)
-            if (obj == null || isAbsent(obj["version"])) return LayoutItem.Widget(widget, whenAll = rule)
+            if (obj == null || isAbsent(obj["version"])) return LayoutItem.Widget(widget, whenAll = rule, of = of, label = label)
             val asked = obj["version"].text() ?: return problem("$where: the version of `$id` must be its name, in quotes.", null)
             val version = widget.version(asked) ?: run {
                 // A version that fits where this one was asked for. With none, the problem that follows says where it fits.
@@ -379,7 +391,38 @@ object ScreenLayoutCodec {
                 if (fits != null) warnings += "$where: `$id` has no version `${shown(asked)}` in this swonal, so it's drawn as `${fits.id}`."
                 fits ?: widget.defaultVersion
             }
-            return LayoutItem.Widget(widget, version, rule)
+            return LayoutItem.Widget(widget, version, rule, of, label)
+        }
+
+        /** A renderer's `of`, or null when it has a problem or names a channel this app doesn't have (it is skipped). */
+        private fun channels(element: JsonElement?, widget: LayoutWidget, where: String): List<LayoutChannel>? {
+            val bar = widget == LayoutWidget.BAR
+            val parts = if (element == null || element == JsonNull) emptyList() else (element as? JsonArray) ?: listOf(element)
+            val names = parts.mapNotNull { it.text() }
+            val ids = LayoutChannel.values().map { it.id }
+            if (parts.isEmpty() || names.size != parts.size) {
+                val what = if (bar) "a channel, or a list of two" else "a channel"
+                return problem("$where: `${widget.id}` needs `of`: $what, such as \"speed\". There are ${oneOf(ids, "and")}.", null)
+            }
+            val unknown = names.filter { LayoutChannel.fromId(it) == null }
+            if (unknown.isNotEmpty()) {
+                unknown.forEach {
+                    warnings += "$where: this swonal has no channel `${shown(it)}`, so the `${widget.id}` was skipped." + closest(it, ids)
+                }
+                return null
+            }
+            val of = names.mapNotNull { LayoutChannel.fromId(it) }
+            val most = if (bar) 2 else 1
+            return when {
+                of.size > most -> problem(
+                    "$where: `${widget.id}` shows " + (if (bar) "one or two channels" else "one channel") + ", and `of` names ${of.size}.", null
+                )
+                of.size != of.toSet().size -> problem("$where: `of` names `${of[0].id}` twice.", null)
+                of.map { it.scale }.distinct().size > 1 -> problem(
+                    "$where: `${of[0].id}` and `${of[1].id}` aren't measured on one scale. Give each its own `bar`.", null
+                )
+                else -> of
+            }
         }
 
         /** The conditions of a widget's `when`, or none where the widget is to be shown all the same. */

@@ -34,8 +34,8 @@ enum class ScreenPart(val viewId: String) {
 object ScreenArrangement {
     sealed class Result {
         /** All of [ScreenPart], top to bottom. [rules]: the widgets with a `when` ([ScreenLayout.rules]). */
-        data class Parts(val order: List<ScreenPart>, val rules: Map<LayoutWidget, Set<WhenCondition>> = emptyMap()) : Result()
-        data class Built(val plan: ScreenPlan, val rules: Map<LayoutWidget, Set<WhenCondition>> = emptyMap()) : Result()
+        data class Parts(val order: List<ScreenPart>, val rules: Map<WidgetKey, Set<WhenCondition>> = emptyMap()) : Result()
+        data class Built(val plan: ScreenPlan, val rules: Map<WidgetKey, Set<WhenCondition>> = emptyMap()) : Result()
         data class NotYet(val reason: String) : Result()
     }
 
@@ -179,7 +179,7 @@ object ScreenArrangement {
             below = below.drop(1)
         }
         val plan = ScreenPlan(upper, underDial, below, LayoutWidget.values().filter { it.level == LayoutLevel.Optional }
-            .filter { it != LayoutWidget.CABLE_BARS && it !in placed }.toSet(), restRule, topPanel)
+            .filter { it != LayoutWidget.CABLE_BARS && !it.repeats && it !in placed }.toSet(), restRule, topPanel)
         if (underWarnings(plan.upper)) {
             return Result.NotYet("the rest timer, reps, log set or finish would be under the warnings")
         }
@@ -256,7 +256,8 @@ object ScreenArrangement {
         LayoutWidget.MUSIC -> 40 + 48
         LayoutWidget.AUDIO -> 7 + 48 + 7
         LayoutWidget.COACH -> 50
-        LayoutWidget.CABLE_BARS, LayoutWidget.LIFTER, LayoutWidget.STATUS, LayoutWidget.MENU -> item.minHeightDp
+        LayoutWidget.CABLE_BARS, LayoutWidget.LIFTER, LayoutWidget.STATUS, LayoutWidget.MENU,
+        LayoutWidget.NUMBER, LayoutWidget.BAR -> item.minHeightDp
     }
 
     /**
@@ -357,7 +358,7 @@ object ScreenArrangement {
      */
     private val FOLD_RANKS: List<Set<LayoutWidget>> = listOf(
         setOf(LayoutWidget.HEART_RATE, LayoutWidget.COACH),
-        TELEMETRY_WIDGETS,
+        TELEMETRY_WIDGETS + setOf(LayoutWidget.NUMBER, LayoutWidget.BAR),
         setOf(LayoutWidget.MUSIC, LayoutWidget.AUDIO),
         setOf(LayoutWidget.PROGRAM),
         setOf(LayoutWidget.UP_NEXT),

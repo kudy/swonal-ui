@@ -37,7 +37,7 @@ class LayoutFilesTest {
     fun `flow has every widget, the demo where setup has the arm guide`() {
         assertEquals("Flow", flow.name)
         val placed = LayoutMoment.values().flatMap { flow.guided.at(it).onScreen }.toSet()
-        assertEquals(LayoutWidget.values().toSet(), placed)
+        assertEquals(LayoutWidget.values().filterNot { it.repeats }.toSet(), placed)
         val setup = flow.guided.at(LayoutMoment.SETUP).onScreen
         val ready = flow.guided.at(LayoutMoment.READY).onScreen
         assertEquals(setOf(LayoutWidget.ARM_SETUP), setup.toSet() - ready.toSet())
