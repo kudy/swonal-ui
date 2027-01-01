@@ -16,5 +16,5 @@ class ValueHost(private val views: List<ValueView>) {
 
     fun applyPalette(p: SwonalPalette) = views.forEach { it.applyPalette(p) }
 
-    fun applyTypeface(bold: Typeface, digits: Typeface) = views.forEach { it.applyTypeface(bold, digits) }
+    fun applyTypeface(bold: Typeface) = views.forEach { it.applyTypeface(bold) }
 }

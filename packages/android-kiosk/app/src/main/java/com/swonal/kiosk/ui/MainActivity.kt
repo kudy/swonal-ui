@@ -1159,7 +1159,7 @@ class MainActivity : AppCompatActivity() {
         binding.tvActiveSpeaker.typeface = sansBold
         binding.tvSymmetryHeader.typeface = sansBlack
         binding.tvVelocityHeader.typeface = sansBlack
-        screen.values?.applyTypeface(sansBold, SwonalFonts.monoExtraBold(this))
+        screen.values?.applyTypeface(sansBold)
         listOf(
             binding.btnModeStandard,
             binding.btnModeEccentric,

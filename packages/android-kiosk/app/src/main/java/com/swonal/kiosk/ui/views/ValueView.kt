@@ -15,6 +15,7 @@ import com.swonal.kiosk.layout.LiveReadings
 import com.swonal.kiosk.layout.ValueSize
 import com.swonal.kiosk.layout.ValueState
 import com.swonal.kiosk.model.ColorMath
+import com.swonal.kiosk.theme.SwonalFonts
 import com.swonal.kiosk.theme.SwonalPalette
 
 /**
@@ -32,6 +33,8 @@ class ValueView(context: Context, val state: ValueState) : View(context) {
     private val valuePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         textSize = dp(ValueSize.VALUE_TEXT)
         fontFeatureSettings = "tnum"
+        // Not the theme's: the layout counts on the width of these digits.
+        typeface = SwonalFonts.monoExtraBold(context)
     }
     private val track = Paint(Paint.ANTI_ALIAS_FLAG)
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -65,10 +68,9 @@ class ValueView(context: Context, val state: ValueState) : View(context) {
         invalidate()
     }
 
-    /** [bold]: the theme's; the digits stay in [digits], whose width the layout counts on. */
-    fun applyTypeface(bold: Typeface, digits: Typeface) {
+    /** [bold]: the theme's, for the words. */
+    fun applyTypeface(bold: Typeface) {
         labelPaint.typeface = bold
-        valuePaint.typeface = digits
         labelOf = null
         fitLabel()
         invalidate()
