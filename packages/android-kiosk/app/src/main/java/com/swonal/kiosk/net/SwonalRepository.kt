@@ -11198,7 +11198,7 @@ class SwonalRepository(
         val entry = _uiStateFlow.value.layoutLibrary.firstOrNull { it.id == id && it.problem == null }
         val file = entry?.record?.json ?: return false
         prefs.workoutScreenLayoutId = com.swonal.kiosk.model.WorkoutScreenStyle.STANDARD.id
-        prefs.ownLayout.pick(id, file)
+        prefs.ownLayout.pick(id, file, entry.name)
         true
     }
 

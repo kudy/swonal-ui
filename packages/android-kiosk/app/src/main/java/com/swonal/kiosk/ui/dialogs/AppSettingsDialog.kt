@@ -903,9 +903,11 @@ open class AppSettingsDialog : BaseSwonalDialog() {
         // After the built-in ones come this Tonal's own (LayoutChoices), added through /api/layouts.
         fun pickedLayout(): String = app.prefs.ownLayout.pickedId ?: app.prefs.workoutScreenLayoutId
         fun layoutName(id: String): String =
-            layoutNames[id] ?: repo.uiStateFlow.value.layoutLibrary.firstOrNull { it.id == id }?.name ?: id
+            layoutNames[id] ?: repo.uiStateFlow.value.layoutLibrary.firstOrNull { it.id == id }?.name
+                ?: app.prefs.ownLayout.pickedName ?: id
         fun layoutNote(): String? = LayoutChoices.note(
-            app.prefs.ownLayout.pickedId, app.prefs.ownLayout.off, repo.uiStateFlow.value.layoutLibrary
+            app.prefs.ownLayout.pickedId, app.prefs.ownLayout.off, repo.uiStateFlow.value.layoutLibrary,
+            app.prefs.ownLayout.pickedName
         )
         val (styleRow, styleValTv) = makeLargeToggleRow("Layout", layoutName(pickedLayout()))
         val ownLayoutNote = makeRowNote(layoutNote().orEmpty())

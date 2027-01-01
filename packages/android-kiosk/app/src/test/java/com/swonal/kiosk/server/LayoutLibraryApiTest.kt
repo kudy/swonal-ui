@@ -151,7 +151,9 @@ class LayoutLibraryApiTest {
         assertEquals(201, r.status, r.body.toString())
         assertEquals(false, r.flag("drawn"))
         assertTrue("low" in r.text("notDrawnBecause")!!)
-        assertTrue(repo.uiStateFlow.value.layoutLibrary.single().problem!!.startsWith("This app can't draw it yet"))
+        assertTrue(repo.uiStateFlow.value.layoutLibrary.single().notYet)
+        // The answer keeps the checker's own marks.
+        assertTrue("`low`" in r.text("notDrawnBecause")!!)
         val checked = call("POST", "/validate", TestLayouts.notDrawn("low"))
         assertTrue(checked.flag("ok"))
         assertEquals(false, checked.flag("drawn"))

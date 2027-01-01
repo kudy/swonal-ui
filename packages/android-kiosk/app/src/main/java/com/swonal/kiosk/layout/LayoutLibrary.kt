@@ -100,8 +100,11 @@ data class LayoutCheck(
     }
 }
 
-/** A stored layout as this app sees it. [problem]: why it can't be picked, or null. */
-data class LayoutLibraryEntry(val record: LayoutRecord, val name: String, val problem: String?) {
+/**
+ * A stored layout as this app sees it. [problem]: why it can't be picked, or null. [notYet]: the file is correct, and
+ * this app can't draw it.
+ */
+data class LayoutLibraryEntry(val record: LayoutRecord, val name: String, val problem: String?, val notYet: Boolean = false) {
     val id: String get() = record.id
 
     companion object {
@@ -114,10 +117,10 @@ data class LayoutLibraryEntry(val record: LayoutRecord, val name: String, val pr
                 ?: return LayoutLibraryEntry(record, record.name, checked.problems.firstOrNull() ?: "This file couldn't be read.")
             val problem = when {
                 layout.id != record.id -> LayoutLibraryRules.idMismatch(layout.id, record.id)
-                checked.notDrawnBecause != null -> "This app can't draw it yet: ${checked.notDrawnBecause}."
+                checked.notDrawnBecause != null -> "${checked.notDrawnBecause}."
                 else -> null
             }
-            return LayoutLibraryEntry(record, layout.name, problem)
+            return LayoutLibraryEntry(record, layout.name, problem, layout.id == record.id && checked.notDrawnBecause != null)
         }
     }
 }
@@ -135,23 +138,26 @@ object LayoutChoices {
 
     /**
      * The lines under the row, or null for none: why the picked layout isn't the screen ([off]: the app turned it
-     * off), and which others can't be picked.
+     * off), and which others can't be picked. [pickedName]: what it was called, for one that has been deleted.
      */
-    fun note(pickedId: String?, off: OwnLayoutOff?, library: List<LayoutLibraryEntry>): String? {
+    fun note(pickedId: String?, off: OwnLayoutOff?, library: List<LayoutLibraryEntry>, pickedName: String? = null): String? {
         val lines = mutableListOf<String>()
         if (pickedId != null) {
             val entry = library.firstOrNull { it.id == pickedId }
             // What is wrong with the file now comes before why it was turned off earlier.
             val why = when {
                 entry == null -> "It was deleted."
-                else -> entry.problem ?: off?.text
+                else -> entry.problem?.let(::plain) ?: off?.text
             }
-            if (why != null) lines += "${entry?.name ?: pickedId}: $why The standard screen shows instead."
+            if (why != null) lines += "${entry?.name ?: pickedName ?: pickedId}: $why The standard screen shows instead."
         }
         own(library).filter { it.problem != null && it.id != pickedId }
-            .forEach { lines += "Can't pick ${it.name}: ${it.problem}" }
+            .forEach { lines += "Can't pick ${it.name}${if (it.notYet) " yet" else ""}: ${plain(it.problem!!)}" }
         return lines.joinToString("\n").ifEmpty { null }
     }
+
+    /** The checker marks names with backticks, for a layout's author. A lifter reads them without. */
+    private fun plain(text: String) = text.replace("`", "")
 
     private fun own(library: List<LayoutLibraryEntry>) = library.filter { it.id !in LayoutLibraryRules.RESERVED }
         .sortedWith(compareBy<LayoutLibraryEntry>({ it.name.lowercase(java.util.Locale.ROOT) }, { it.id }))

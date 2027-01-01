@@ -38,7 +38,8 @@ class LayoutLibraryTest {
     fun `a stored file is checked again, and says why it can't be picked`() {
         assertNull(TestLayouts.entry("a", "Mine").problem)
         assertEquals("Mine", TestLayouts.entry("a", "Mine").name)
-        assertTrue(TestLayouts.entry("a", json = TestLayouts.notDrawn("a")).problem!!.startsWith("This app can't draw it yet: "))
+        val low = TestLayouts.entry("a", json = TestLayouts.notDrawn("a"))
+        assertTrue(low.notYet && "`low`" in low.problem!!, low.problem)
         assertTrue(TestLayouts.entry("a", json = "{}").problem!!.isNotEmpty())
         assertTrue(TestLayouts.entry("a", json = "[".repeat(20_000)).problem!!.isNotEmpty())
         assertEquals("It has no file.", TestLayouts.entry("a", json = null).problem)
@@ -67,6 +68,20 @@ class LayoutLibraryTest {
         // The picked one was deleted.
         assertEquals("standard", LayoutChoices.after("gone", library))
         assertTrue(LayoutChoices.note(null, null, library)!!.startsWith("Can't pick Broken: "))
+    }
+
+    @Test
+    fun `a lifter reads it once, without backticks`() {
+        val low = listOf(TestLayouts.entry("low", json = TestLayouts.notDrawn("low").replace("\"name\": \"low\"", "\"name\": \"Low One\"")))
+        assertEquals("Can't pick Low One yet: a weight control placed low isn't drawn yet.", LayoutChoices.note(null, null, low))
+        assertEquals(
+            "Low One: a weight control placed low isn't drawn yet. The standard screen shows instead.",
+            LayoutChoices.note("low", null, low)
+        )
+        // A file with a mistake is not a matter of time.
+        assertTrue(LayoutChoices.note(null, null, library)!!.startsWith("Can't pick Broken: "))
+        assertTrue("`" !in LayoutChoices.note(null, null, library)!!)
+        assertEquals("Mine: It was deleted. The standard screen shows instead.", LayoutChoices.note("gone", null, emptyList(), "Mine"))
     }
 
     @Test

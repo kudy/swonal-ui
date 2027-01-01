@@ -85,6 +85,16 @@ class OwnLayoutTest {
     }
 
     @Test
+    fun `a deleted layout keeps its name`() {
+        own.pick("mine", file, "Mine")
+        own.libraryChanged(listOf(TestLayouts.entry("mine", "Renamed")))
+        own.libraryChanged(emptyList())
+        assertEquals("Renamed", own.pickedName)
+        own.clear()
+        assertNull(own.pickedName)
+    }
+
+    @Test
     fun `a new file gets its own start, the same file doesn't slip by`() {
         own.pick("mine", file)
         restart()

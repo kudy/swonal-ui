@@ -35,6 +35,9 @@ class OwnLayout(
 
     val pickedId: String? get() = prefs.getString(ID, null)
 
+    /** What the picked one was last called, so that it still has a name once deleted. */
+    val pickedName: String? get() = prefs.getString(NAME, null)
+
     val off: OwnLayoutOff? get() = prefs.getString(OFF, null)?.let { name -> OwnLayoutOff.values().firstOrNull { it.name == name } }
 
     /** The screen to show now, or null for the built-in one. */
@@ -98,22 +101,24 @@ class OwnLayout(
     }
 
     @Synchronized
-    fun pick(id: String, json: String) {
-        prefs.edit().putString(ID, id).putString(COPY, json).remove(OFF).remove(MARK).remove(CRASHED_AT).apply()
+    fun pick(id: String, json: String, name: String = id) {
+        prefs.edit().putString(ID, id).putString(NAME, name).putString(COPY, json).remove(OFF).remove(MARK).remove(CRASHED_AT).apply()
     }
 
     /** A built-in layout was picked. */
     @Synchronized
     fun clear() {
         if (pickedId == null) return
-        prefs.edit().remove(ID).remove(COPY).remove(OFF).remove(MARK).remove(CRASHED_AT).apply()
+        prefs.edit().remove(ID).remove(NAME).remove(COPY).remove(OFF).remove(MARK).remove(CRASHED_AT).apply()
     }
 
     /** The library as it is now: the copy follows the picked file, and is gone while that can't be used. */
     @Synchronized
     fun libraryChanged(library: List<LayoutLibraryEntry>) {
         val id = pickedId ?: return
-        val json = library.firstOrNull { it.id == id && it.problem == null }?.record?.json
+        val entry = library.firstOrNull { it.id == id }
+        if (entry != null && entry.name != pickedName) prefs.edit().putString(NAME, entry.name).apply()
+        val json = entry?.takeIf { it.problem == null }?.record?.json
         if (json == prefs.getString(COPY, null)) return
         val edit = prefs.edit()
         // A new file gets a new chance.
@@ -130,6 +135,7 @@ class OwnLayout(
         const val SETTLE_MS = 20_000L
 
         private const val ID = "own_layout_id"
+        private const val NAME = "own_layout_name"
         private const val COPY = "own_layout_json"
         private const val OFF = "own_layout_off"
         private const val MARK = "own_layout_starting"
