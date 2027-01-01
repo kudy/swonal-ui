@@ -12,6 +12,9 @@ import kotlin.math.roundToInt
 /**
  * The readings the channels take their values from, filled in place for every frame. NaN: there is none now, which is
  * never shown as 0. Speeds are as measured; [unit] is the lifter's, and [Units] converts where they are shown.
+ *
+ * A set's best and drop are its result, and [com.swonal.kiosk.model.VbtTracker] clears them as the weight goes off:
+ * they are kept here until the weight is on again, or for another exercise or lifter.
  */
 class LiveReadings {
     var unit = "LB"
@@ -25,28 +28,57 @@ class LiveReadings {
     private var heart = Double.NaN
     private var maxHeart = DEFAULT_MAX_HR_BPM.toDouble()
 
-    /** [live]: the telemetry is a live reading. [heartRate] counts only if it is [lifterId]'s, or nobody's. */
+    private var keptBest = Double.NaN
+    private var keptDrop = Double.NaN
+    private var keptLifter: String? = null
+    private var keptExercise: String? = null
+
+    /** As the last live reading had it. */
+    private var weightOn = false
+
+    /** [live]: the telemetry is a live reading. [heartRate]: only what this lifter may be shown. */
     fun set(
         live: Boolean,
         frame: TelemetryFrame,
         vbt: VbtMetrics,
         heartRate: HeartRateLiveSnapshot?,
         lifterId: String?,
+        exerciseId: String?,
         unit: String
     ) {
         this.unit = unit
-        speed = if (live) vbt.currentVelocityCmSec else Double.NaN
+        if (lifterId != keptLifter || exerciseId != keptExercise) {
+            keptLifter = lifterId
+            keptExercise = exerciseId
+            forgetSet()
+        }
         // Before the set has one there is no best, and before a first rep no drop from it.
-        best = if (live && vbt.peakSetVelocityCmSec > 0.0) vbt.peakSetVelocityCmSec else Double.NaN
-        drop = if (live && vbt.firstRepPeakCmSec > 0.0) vbt.velocityDropPct else Double.NaN
+        val nowBest = if (live && vbt.peakSetVelocityCmSec > 0.0) vbt.peakSetVelocityCmSec else Double.NaN
+        val nowDrop = if (live && vbt.firstRepPeakCmSec > 0.0) vbt.velocityDropPct else Double.NaN
+        if (live) {
+            if (frame.weightEnabled && !weightOn) forgetSet()
+            weightOn = frame.weightEnabled
+            // Only ever a value over a value: the tracker's cleared numbers can arrive before the weight reads off.
+            if (weightOn) {
+                if (!nowBest.isNaN()) keptBest = nowBest
+                if (!nowDrop.isNaN()) keptDrop = nowDrop
+            }
+        }
+        speed = if (live) vbt.currentVelocityCmSec else Double.NaN
+        best = if (weightOn) nowBest else keptBest
+        drop = if (weightOn) nowDrop else keptDrop
         left = if (live) abs(frame.leftCable.velocity) else Double.NaN
         right = if (live) abs(frame.rightCable.velocity) else Double.NaN
         balance = if (live) vbt.symmetry.positionDelta else Double.NaN
-        val own = heartRate?.takeIf { lifterId == null || it.userId == null || it.userId == lifterId }
-        heart = own?.bpm?.toDouble() ?: Double.NaN
+        heart = heartRate?.bpm?.toDouble() ?: Double.NaN
         // The zones' last bound is 90% of the lifter's max.
-        val zones = own?.zones
+        val zones = heartRate?.zones
         maxHeart = if (zones != null) zones.lowerBounds[3] / 0.9 else DEFAULT_MAX_HR_BPM.toDouble()
+    }
+
+    private fun forgetSet() {
+        keptBest = Double.NaN
+        keptDrop = Double.NaN
     }
 
     fun raw(channel: LayoutChannel): Double = when (channel) {
@@ -61,13 +93,16 @@ class LiveReadings {
 
     /** What fills a bar of [channel], as [raw] counts; 0: nothing to measure against, so the bar is empty. */
     fun full(channel: LayoutChannel): Double = when (channel) {
-        LayoutChannel.SPEED, LayoutChannel.SPEED_BEST -> if (best.isNaN()) 0.0 else best
+        // Before the set has a best, what is moving is the scale.
+        LayoutChannel.SPEED, LayoutChannel.SPEED_BEST -> maxOf(orZero(best), orZero(speed))
         // One scale for both arms, also in two bars of their own.
-        LayoutChannel.LEFT_SPEED, LayoutChannel.RIGHT_SPEED -> if (best.isNaN()) 0.0 else maxOf(best, left, right)
+        LayoutChannel.LEFT_SPEED, LayoutChannel.RIGHT_SPEED -> maxOf(orZero(best), orZero(left), orZero(right))
         LayoutChannel.SPEED_DROP -> 100.0
         LayoutChannel.BALANCE -> BALANCE_FULL
         LayoutChannel.HEART_RATE -> maxHeart
     }
+
+    private fun orZero(value: Double) = if (value.isNaN()) 0.0 else value
 
     private companion object {
         /** [com.swonal.kiosk.model.SymmetryMetrics]'s critical bound. */
@@ -94,8 +129,7 @@ class ValueState(val item: LayoutItem.Widget) {
     val fill = IntArray(channels.size)
 
     /** A bar with no reading says "–": an empty one alone would read as zero. */
-    var blank = true
-        private set
+    val missing = BooleanArray(channels.size) { true }
 
     private val values = DoubleArray(channels.size) { Double.NaN }
     private var unit: String? = null
@@ -116,14 +150,12 @@ class ValueState(val item: LayoutItem.Widget) {
             if (isBar) full = maxOf(full, readings.full(channels[i]))
         }
         if (isBar) {
-            var none = true
-            for (i in channels.indices) if (!values[i].isNaN()) none = false
-            if (blank != none) {
-                blank = none
-                changed = true
-            }
             for (i in channels.indices) {
                 val value = values[i]
+                if (missing[i] != value.isNaN()) {
+                    missing[i] = value.isNaN()
+                    changed = true
+                }
                 val now = if (value.isNaN() || full <= 0.0) 0 else (value / full * 1000).roundToInt().coerceIn(0, 1000)
                 if (fill[i] != now) {
                     fill[i] = now

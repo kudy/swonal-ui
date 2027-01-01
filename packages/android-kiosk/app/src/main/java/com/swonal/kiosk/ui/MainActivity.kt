@@ -67,6 +67,7 @@ import com.swonal.kiosk.model.ArmsAsk
 import com.swonal.kiosk.model.armsInPlace
 import com.swonal.kiosk.layout.WhenRules
 import com.swonal.kiosk.layout.LiveReadings
+import com.swonal.kiosk.heartrate.isFor
 import com.swonal.kiosk.ui.views.RuleGate
 import com.swonal.kiosk.model.ArmSetupDiagram
 import com.swonal.kiosk.model.ArmSetupDiagramState
@@ -2002,10 +2003,6 @@ class MainActivity : AppCompatActivity() {
                 }
 
                 // 1d. Live Heart Rate & Wearable status pill (filtered to active lifter)
-                fun visibleHeartRate(live: com.swonal.kiosk.heartrate.HeartRateLiveSnapshot?): com.swonal.kiosk.heartrate.HeartRateLiveSnapshot? {
-                    val activeId = repo.uiStateFlow.value.activeUser?.id
-                    return if (live != null && activeId != null && live.userId != null && live.userId != activeId) null else live
-                }
                 launch {
                     repo.liveHeartRateFlow.collect { live ->
                         renderHeartRatePill(visibleHeartRate(live), app.bleHeartRateMonitor.status.value)
@@ -3219,6 +3216,10 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
+    /** The heart rate the screen may show: the pill's and a layout's. */
+    private fun visibleHeartRate(live: com.swonal.kiosk.heartrate.HeartRateLiveSnapshot?) =
+        live?.takeIf { it.isFor(app.repository.uiStateFlow.value.activeUser?.id) }
+
     /**
      * Gives a layout's numbers and bars the readings as they are now. Only what is drawn; they redraw when what they
      * show changes. Cheap enough for every telemetry frame.
@@ -3229,7 +3230,10 @@ class MainActivity : AppCompatActivity() {
         val ui = repo.uiStateFlow.value
         val frame = repo.telemetryFlow.value
         val live = !frame.snapshot && !frame.linkLost && repo.armReadingsLive()
-        readings.set(live, frame, repo.vbtFlow.value, repo.liveHeartRateFlow.value, ui.activeUser?.id, ui.activeUnit)
+        readings.set(
+            live, frame, repo.vbtFlow.value, visibleHeartRate(repo.liveHeartRateFlow.value),
+            ui.activeUser?.id, ui.activeExercise?.id, ui.activeUnit
+        )
         values.show(readings)
     }
 

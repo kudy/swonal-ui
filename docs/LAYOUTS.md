@@ -257,9 +257,9 @@ Some widgets decide for themselves when they have something to show: music only 
 <!-- GENERATED:channels -->
 | Channel | Shows | Label without one | A bar is full at |
 | --- | --- | --- | --- |
-| `speed` | Live speed | Speed | This set's best |
-| `speed.best` | The best of this set | Best speed | This set's best |
-| `speed.drop` | How far the last rep fell below the first, % | Speed drop | 100% |
+| `speed` | Live speed | Speed | This set's best, or the live speed before there is one |
+| `speed.best` | The best of this set, kept after it until the weight is on again | Best speed | This set's best |
+| `speed.drop` | How far the last rep fell below the first, %, kept the same way | Speed drop | 100% |
 | `left.speed` | The left arm's speed | Left speed | This set's best, or the faster arm |
 | `right.speed` | The right arm's speed | Right speed | This set's best, or the faster arm |
 | `balance` | How far apart the two cables are, the Δ of the balance strip | Balance Δ | 80, where the strip calls it critical |
@@ -269,7 +269,8 @@ Some widgets decide for themselves when they have something to show: music only 
 - You can use `number` and `bar` more than once, with another `of` each time. Each can have its own `when`.
 - Two bars are on one scale, so their lengths compare. The two channels must measure the same thing.
 - Speeds are in your unit, cm/s or in/s.
-- With no live reading a number shows "–", and a bar is empty with "–" beside its label.
+- With no live reading a number shows "–", and a bar is empty with "–" after it.
+- `speed.best` and `speed.drop` are the set's result: when the weight goes off they stay, until it's on again or you change exercise or lifter.
 - The size comes from the file, so nothing moves when a value changes. A bar of two is 54 dp high.
 - A channel this swonal doesn't have only gets a warning, and the widget is skipped.
 

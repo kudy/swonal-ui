@@ -170,7 +170,10 @@ internal class WorkoutScreenBuilder(private val binding: ActivityKioskBinding, p
                 column.addView(unit, LayoutParams(match, wrap))
                 if (widget == LayoutWidget.EXERCISE) exerciseAnchor = card
             }
-            card.addView(column, LayoutParams(0, wrap, shares[i]))
+            card.addView(column, LayoutParams(0, wrap, shares[i]).apply {
+                // Their labels line up across a row, whatever each is high.
+                if (items.any { (it as? LayoutItem.Widget)?.widget?.repeats == true }) gravity = Gravity.TOP
+            })
         }
         // A narrow navigate keeps room under its buttons: centred on that, its neighbor would sit low.
         if (columns.size > 1 && LayoutWidget.NAVIGATE in row.widgets) card.gravity = Gravity.TOP

@@ -19,7 +19,9 @@ class ValueWiringTest {
     fun `only a live reading reaches them, decided as for the other widgets`() {
         val update = function("private fun updateValues()")
         assertTrue("val live = !frame.snapshot && !frame.linkLost && repo.armReadingsLive()" in update)
-        assertTrue("readings.set(live, frame, repo.vbtFlow.value," in update)
+        assertTrue("live, frame, repo.vbtFlow.value," in update)
+        // The frame call, with the screen's other live parts.
+        assertTrue("updateWhenRules()\n        updateValues()\n" in activity)
         assertFalse("weight" in update.lowercase())
     }
 
@@ -29,6 +31,21 @@ class ValueWiringTest {
         assertTrue("updateValues()" in activity.substringAfter("renderVbtHotPath(vbt, repo.uiStateFlow.value)").substringBefore("}"))
         assertTrue("updateValues()" in activity.substringAfter("renderHeartRatePill(visibleHeartRate(live)").substringBefore("}"))
         assertTrue("updateValues()" in activity.substringAfter("updateWhenRules()\n                            ").substringBefore("delay("))
+    }
+
+    @Test
+    fun `the heart rate is the pill's own, through one gate`() {
+        assertTrue("visibleHeartRate(repo.liveHeartRateFlow.value)" in function("private fun updateValues()"))
+        assertTrue("live?.takeIf { it.isFor(app.repository.uiStateFlow.value.activeUser?.id) }" in activity)
+        assertTrue("renderHeartRatePill(visibleHeartRate(live)" in activity)
+        // No second way of its own.
+        assertFalse("userId" in source("layout/ValueReadings.kt"))
+    }
+
+    @Test
+    fun `a renderer's column starts at the top of its row`() {
+        val card = source("ui/WorkoutScreenBuilder.kt").substringAfter("private fun card(row: PlanRow)").substringBefore("\n    }")
+        assertTrue("if (items.any { (it as? LayoutItem.Widget)?.widget?.repeats == true }) gravity = Gravity.TOP" in card)
     }
 
     @Test

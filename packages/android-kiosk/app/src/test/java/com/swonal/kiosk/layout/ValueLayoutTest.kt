@@ -82,6 +82,16 @@ class ValueLayoutTest {
         ok(file(""""heart-rate"""", """, "moments": { "set": { "bottom": [$speed] }, "ready": { "bottom": [$speed] } }"""))
     }
 
+    /** Side by side too: a row's columns are part of its items. */
+    @Test
+    fun `twice in one row is found, for a renderer and for a required widget`() {
+        val speed = """{ "widget": "number", "of": "speed" }"""
+        val renderer = problems("[$speed, $speed]")
+        assertTrue(renderer.any { it.startsWith("`number` of `speed` is in the layout more than once") }, renderer.toString())
+        val required = problems("""["reps", "heart-rate"]""")
+        assertTrue(required.any { it.startsWith("`reps` is in the layout more than once") }, required.toString())
+    }
+
     @Test
     fun `an unknown key stays a warning, and other widgets have no of`() {
         val r = ok(file("""{ "widget": "number", "of": "speed", "size": "large" }, { "widget": "heart-rate", "of": "speed" }"""))

@@ -2,6 +2,7 @@ package com.swonal.kiosk.layout
 
 import com.swonal.kiosk.heartrate.HeartRateLiveSnapshot
 import com.swonal.kiosk.heartrate.HeartRateZones
+import com.swonal.kiosk.heartrate.isFor
 import com.swonal.kiosk.model.CableData
 import com.swonal.kiosk.model.TelemetryFrame
 import com.swonal.kiosk.model.VbtMetrics
@@ -22,8 +23,10 @@ class ValueReadingsTest {
         unit: String = "LB",
         vbt: VbtMetrics = this.vbt,
         heartRate: HeartRateLiveSnapshot? = heart,
-        lifter: String? = "a"
-    ) = readings.set(live, frame, vbt, heartRate, lifter, unit)
+        lifter: String? = "a",
+        exercise: String? = "curl",
+        on: Boolean = true
+    ) = readings.set(live, frame.copy(weightEnabled = on), vbt, heartRate, lifter, exercise, unit)
 
     private fun state(widget: LayoutWidget, vararg of: LayoutChannel, label: String? = null) =
         ValueState(LayoutItem.Widget(widget, of = of.toList(), label = label))
@@ -55,16 +58,16 @@ class ValueReadingsTest {
         set()
         val speed = number(LayoutChannel.SPEED)
         val arms = bar(LayoutChannel.LEFT_SPEED, LayoutChannel.RIGHT_SPEED)
-        assertFalse(arms.blank)
+        assertEquals(listOf(false, false), arms.missing.toList())
         set(live = false, heartRate = null)
         assertTrue(speed.update(readings))
         assertTrue(arms.update(readings))
         assertEquals("–", speed.text)
         assertEquals(listOf(0, 0), arms.fill.toList())
-        assertTrue(arms.blank)
+        assertEquals(listOf(true, true), arms.missing.toList())
         LayoutChannel.values().forEach {
             assertEquals("–", number(it).text, it.id)
-            assertTrue(bar(it).blank, it.id)
+            assertTrue(bar(it).missing[0], it.id)
         }
         // A new screen's first reading may be none.
         assertEquals("–", state(LayoutWidget.NUMBER, LayoutChannel.SPEED).also { it.update(LiveReadings()) }.text)
@@ -80,11 +83,70 @@ class ValueReadingsTest {
     }
 
     @Test
-    fun `another lifter's watch shows nothing`() {
-        set(lifter = "b")
-        assertEquals("–", number(LayoutChannel.HEART_RATE).text)
-        set(heartRate = heart.copy(userId = null), lifter = "b")
-        assertEquals("142", number(LayoutChannel.HEART_RATE).text)
+    fun `a moving arm before the set has a best is not an empty bar`() {
+        set(vbt = VbtMetrics(currentVelocityCmSec = 38.1))
+        assertEquals(listOf(1000, 500), bar(LayoutChannel.LEFT_SPEED, LayoutChannel.RIGHT_SPEED).fill.toList())
+        assertEquals(1000, bar(LayoutChannel.SPEED).fill[0])
+    }
+
+    @Test
+    fun `in a bar of two, the one without a reading says so itself`() {
+        set(vbt = VbtMetrics())
+        val both = bar(LayoutChannel.SPEED, LayoutChannel.SPEED_BEST)
+        assertEquals(listOf(false, true), both.missing.toList())
+    }
+
+    /** The tracker clears a set's best and drop the moment the weight goes off, just when the lifter looks. */
+    @Test
+    fun `the finished set's best and drop stay until the weight is on again`() {
+        set()
+        val best = number(LayoutChannel.SPEED_BEST)
+        val drop = number(LayoutChannel.SPEED_DROP)
+        fun shown() = listOf(best, drop).map { it.update(readings); it.text }
+        set(on = false, vbt = VbtMetrics())
+        assertEquals(listOf("30.0", "12"), shown())
+        set(on = false, live = false, vbt = VbtMetrics())
+        assertEquals(listOf("30.0", "12"), shown())
+        set(vbt = VbtMetrics())
+        assertEquals(listOf("–", "–"), shown())
+        // A set without a rep leaves nothing of the one before it.
+        set(on = false, vbt = VbtMetrics())
+        assertEquals(listOf("–", "–"), shown())
+    }
+
+    /** The frame and the tracker's numbers are read one after the other, so the last "on" can come with cleared ones. */
+    @Test
+    fun `numbers cleared a moment before the weight reads off are not lost`() {
+        set()
+        set(vbt = VbtMetrics())
+        set(on = false, vbt = VbtMetrics())
+        assertEquals("30.0", number(LayoutChannel.SPEED_BEST).text)
+    }
+
+    @Test
+    fun `another exercise or lifter has no finished set`() {
+        listOf(Pair("b", "curl"), Pair("a", "row")).forEach { (lifter, exercise) ->
+            set()
+            set(on = false, vbt = VbtMetrics(), lifter = lifter, exercise = exercise)
+            assertEquals("–", number(LayoutChannel.SPEED_BEST).text, "$lifter $exercise")
+            assertEquals("–", number(LayoutChannel.SPEED_DROP).text)
+        }
+    }
+
+    @Test
+    fun `without a live reading an unfinished set shows nothing`() {
+        set()
+        set(live = false)
+        assertEquals("–", number(LayoutChannel.SPEED_BEST).text)
+    }
+
+    @Test
+    fun `a watch is shown to its own lifter, and one without an owner to anyone`() {
+        assertTrue(heart.isFor("a"))
+        assertFalse(heart.isFor("b"))
+        assertFalse(heart.isFor(null))
+        assertTrue(heart.copy(userId = null).isFor("b"))
+        assertTrue(heart.copy(userId = null).isFor(null))
     }
 
     @Test

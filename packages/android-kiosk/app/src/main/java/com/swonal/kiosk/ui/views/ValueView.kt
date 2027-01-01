@@ -51,10 +51,8 @@ class ValueView(context: Context, val state: ValueState) : View(context) {
 
     private fun fitLabel() {
         labelOf = state.label
-        // A bar's label leaves room for the "–" after it.
-        val room = if (state.item.widget == LayoutWidget.BAR) width - dp(NONE_WIDTH) else width.toFloat()
         label = if (width == 0) state.label
-        else TextUtils.ellipsize(state.label, labelPaint, room, TextUtils.TruncateAt.END).toString()
+        else TextUtils.ellipsize(state.label, labelPaint, width.toFloat(), TextUtils.TruncateAt.END).toString()
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) = fitLabel()
@@ -86,16 +84,18 @@ class ValueView(context: Context, val state: ValueState) : View(context) {
             canvas.drawText(state.text, 0f, baseline(top, ValueSize.VALUE_LINE, valuePaint), valuePaint)
             return
         }
-        if (state.blank) {
-            val dash = baseline(0f, ValueSize.LABEL_LINE, labelPaint)
-            canvas.drawText(ValueState.NONE, width - labelPaint.measureText(ValueState.NONE), dash, labelPaint)
-        }
         val two = state.channels.size > 1
         val left = if (two) dp(ValueSize.TAG_WIDTH) else 0f
         val round = dp(ValueSize.BAR) / 2
         for (i in state.channels.indices) {
             if (two) canvas.drawText(state.channels[i].tag, 0f, baseline(top, ValueSize.BAR_LINE, labelPaint), labelPaint)
-            rect.set(left, top + (dp(ValueSize.BAR_LINE) - dp(ValueSize.BAR)) / 2, width.toFloat(), 0f)
+            // Without a reading the track ends early, with "–" after it.
+            val end = if (state.missing[i]) width - dp(NONE_WIDTH) else width.toFloat()
+            if (state.missing[i]) {
+                val dash = baseline(top, ValueSize.BAR_LINE, labelPaint)
+                canvas.drawText(ValueState.NONE, width - labelPaint.measureText(ValueState.NONE), dash, labelPaint)
+            }
+            rect.set(left, top + (dp(ValueSize.BAR_LINE) - dp(ValueSize.BAR)) / 2, end, 0f)
             rect.bottom = rect.top + dp(ValueSize.BAR)
             canvas.drawRoundRect(rect, round, round, track)
             if (state.fill[i] > 0) {

@@ -35,9 +35,9 @@ enum class LayoutChannel(
     val shows: String,
     val full: String
 ) {
-    SPEED("speed", ChannelScale.SPEED, "Speed", "Now", "Live speed", "This set's best"),
-    SPEED_BEST("speed.best", ChannelScale.SPEED, "Best speed", "Best", "The best of this set", "This set's best"),
-    SPEED_DROP("speed.drop", ChannelScale.PERCENT, "Speed drop", "Drop", "How far the last rep fell below the first, %", "100%"),
+    SPEED("speed", ChannelScale.SPEED, "Speed", "Now", "Live speed", "This set's best, or the live speed before there is one"),
+    SPEED_BEST("speed.best", ChannelScale.SPEED, "Best speed", "Best", "The best of this set, kept after it until the weight is on again", "This set's best"),
+    SPEED_DROP("speed.drop", ChannelScale.PERCENT, "Speed drop", "Drop", "How far the last rep fell below the first, %, kept the same way", "100%"),
     LEFT_SPEED("left.speed", ChannelScale.SPEED, "Left speed", "L", "The left arm's speed", "This set's best, or the faster arm"),
     RIGHT_SPEED("right.speed", ChannelScale.SPEED, "Right speed", "R", "The right arm's speed", "This set's best, or the faster arm"),
     BALANCE(
