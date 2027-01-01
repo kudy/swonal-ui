@@ -5,6 +5,10 @@ import android.content.SharedPreferences
 /** Settings in memory for unit tests. */
 class MemoryPreferences : SharedPreferences {
     private val data = mutableMapOf<String, Any?>()
+
+    /** How the last edit was written: "commit" (on disk at once) or "apply". */
+    var lastWrite: String? = null
+        private set
     override fun getAll(): MutableMap<String, *> = HashMap(data)
     override fun getString(key: String?, defValue: String?): String? = data[key] as? String ?: defValue
     override fun getStringSet(key: String?, defValues: MutableSet<String>?): MutableSet<String>? = defValues
@@ -26,8 +30,10 @@ class MemoryPreferences : SharedPreferences {
         override fun putBoolean(key: String?, value: Boolean) = apply { if (key != null) pending[key] = value }
         override fun remove(key: String?) = apply { if (key != null) pending[key] = null }
         override fun clear() = apply { clearAll = true }
-        override fun commit(): Boolean { apply(); return true }
-        override fun apply() {
+        override fun commit(): Boolean { write("commit"); return true }
+        override fun apply() = write("apply")
+        private fun write(how: String) {
+            lastWrite = how
             if (clearAll) data.clear()
             pending.forEach { (k, v) -> if (v == null) data.remove(k) else data[k] = v }
         }

@@ -1,6 +1,10 @@
 package com.swonal.kiosk.layout
 
 import android.content.SharedPreferences
+import java.security.MessageDigest
+import java.util.Locale
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** The own layout a screen is built from: told apart by what is in it, not by its id alone. */
 data class OwnScreen(val id: String, val json: String)
@@ -16,13 +20,18 @@ enum class OwnLayoutOff(val text: String) {
  * The picked own layout, kept with the settings so that the start never waits for the database: its id, a copy of its
  * file, and what keeps a bad file from locking anyone out. A built-in layout uses none of this.
  *
- * - [start] writes a mark before an own layout is built and [settled] removes it. A mark found at a start means the
- *   app never got that far: the layout is turned off.
+ * - [start] writes a mark before an own layout is built and [settled] removes it. A mark left by an earlier process
+ *   means the app never got that far: the layout is turned off, if its file is still the one that was started.
  * - Two crashes within [CRASH_WINDOW_MS] while it shows ([crashed]) turn it off.
  *
  * Off keeps the choice and the file. Picking it again, or another file under the same id, ends it.
  */
-class OwnLayout(private val prefs: SharedPreferences, private val now: () -> Long = System::currentTimeMillis) {
+class OwnLayout(
+    private val prefs: SharedPreferences,
+    private val now: () -> Long = System::currentTimeMillis,
+    /** Tells this process's marks from an earlier one's: a second screen in one process proves nothing. */
+    private val process: String = PROCESS
+) {
 
     val pickedId: String? get() = prefs.getString(ID, null)
 
@@ -39,32 +48,49 @@ class OwnLayout(private val prefs: SharedPreferences, private val now: () -> Lon
     /** [wanted], for a screen about to be built. */
     @Synchronized
     fun start(): OwnScreen? {
-        val mark = prefs.getString(MARK, null)
-        if (mark != null) {
-            if (mark == pickedId && off == null) turnOff(OwnLayoutOff.STOPPED_STARTING)
-            prefs.edit().remove(MARK).commit()
+        val mark = prefs.getString(MARK, null)?.split('\n')
+        var screen = wanted()
+        if (screen != null && mark != null && mark != markOf(screen) && mark.drop(1) == markOf(screen).drop(1)) {
+            // An earlier process started this same file and never got it up.
+            turnOff(OwnLayoutOff.STOPPED_STARTING)
+            screen = null
         }
-        val screen = wanted() ?: return null
+        if (screen == null) {
+            if (mark != null) prefs.edit().remove(MARK).commit()
+            return null
+        }
         // On disk before a line of it is built: what follows may take the process with it.
-        prefs.edit().putString(MARK, screen.id).commit()
+        prefs.edit().putString(MARK, markOf(screen).joinToString("\n")).commit()
         return screen
     }
 
-    /** The screen has stayed up, or was closed in the usual way. */
+    /**
+     * The screen has stayed up, or ([closing]) was closed in the usual way. Closing writes at once: the process may
+     * end right after.
+     */
     @Synchronized
-    fun settled() {
-        if (prefs.contains(MARK)) prefs.edit().remove(MARK).apply()
+    fun settled(closing: Boolean = false) {
+        if (!prefs.contains(MARK)) return
+        val edit = prefs.edit().remove(MARK)
+        if (closing) edit.commit() else edit.apply()
     }
 
-    /** The app is about to stop while [id] shows. */
+    /** The app is about to stop while [screen] shows. A newer file than that isn't blamed. */
     @Synchronized
-    fun crashed(id: String) {
-        if (id != pickedId) return
+    fun crashed(screen: OwnScreen) {
+        if (screen.id != pickedId || screen.json != prefs.getString(COPY, null)) return
         val time = now()
         val last = prefs.getLong(CRASHED_AT, 0L)
         prefs.edit().putLong(CRASHED_AT, time).commit()
         if (last != 0L && time - last in 0 until CRASH_WINDOW_MS) turnOff(OwnLayoutOff.STOPPED_TWICE)
     }
+
+    private fun markOf(screen: OwnScreen) = listOf(
+        process,
+        screen.id,
+        MessageDigest.getInstance("SHA-256").digest(screen.json.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(Locale.US, it) }
+    )
 
     @Synchronized
     fun turnOff(why: OwnLayoutOff) {
@@ -98,6 +124,8 @@ class OwnLayout(private val prefs: SharedPreferences, private val now: () -> Lon
     companion object {
         const val CRASH_WINDOW_MS = 10 * 60 * 1000L
 
+        private val PROCESS = UUID.randomUUID().toString()
+
         /** How long a screen has to be up before its layout is taken to start well. */
         const val SETTLE_MS = 20_000L
 
@@ -115,33 +143,37 @@ class OwnLayout(private val prefs: SharedPreferences, private val now: () -> Lon
  * an own layout shows.
  */
 object OwnLayoutCrashGuard {
-    private class Shown(val owner: Any, val layout: OwnLayout, val id: String)
+    private class Shown(val owner: Any, val layout: OwnLayout, val screen: OwnScreen)
 
     @Volatile
     private var shown: Shown? = null
     private var installed = false
 
+    /** Several threads can fail on the way down; that is one crash. */
+    private val counted = AtomicBoolean()
+
     @Synchronized
-    fun watch(owner: Any, layout: OwnLayout, id: String) {
-        shown = Shown(owner, layout, id)
+    fun watch(owner: Any, layout: OwnLayout, screen: OwnScreen) {
+        shown = Shown(owner, layout, screen)
         if (installed) return
         installed = true
         val next = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->
             // Nothing here may keep the crash from being handled.
             try {
-                shown?.let { it.layout.crashed(it.id) }
+                shown?.let { if (counted.compareAndSet(false, true)) it.layout.crashed(it.screen) }
             } catch (ignored: Throwable) {
             }
             next?.uncaughtException(thread, error)
         }
     }
 
-    /** A test that put its own handler in place has the guard go in front of it. */
+    /** As in a new process, for a test that has put its own handler in place. */
     @Synchronized
-    internal fun reinstallForTest() {
+    internal fun resetForTest() {
         installed = false
         shown = null
+        counted.set(false)
     }
 
     /** [owner]'s screen is gone. False when it isn't the one being watched (a newer screen is). */

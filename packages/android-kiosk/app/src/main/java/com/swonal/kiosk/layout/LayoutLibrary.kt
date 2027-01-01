@@ -141,9 +141,10 @@ object LayoutChoices {
         val lines = mutableListOf<String>()
         if (pickedId != null) {
             val entry = library.firstOrNull { it.id == pickedId }
-            val why = off?.text ?: when {
+            // What is wrong with the file now comes before why it was turned off earlier.
+            val why = when {
                 entry == null -> "It was deleted."
-                else -> entry.problem
+                else -> entry.problem ?: off?.text
             }
             if (why != null) lines += "${entry?.name ?: pickedId}: $why The standard screen shows instead."
         }

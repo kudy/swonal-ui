@@ -915,16 +915,7 @@ open class AppSettingsDialog : BaseSwonalDialog() {
             ownLayoutNote.visibility = if (note == null) View.GONE else View.VISIBLE
         }
         styleRow.setOnClickListener {
-            val library = repo.uiStateFlow.value.layoutLibrary
-            val next = LayoutChoices.after(pickedLayout(), library)
-            val own = library.firstOrNull { it.id == next }?.record?.json
-            if (next in layoutNames) {
-                app.prefs.ownLayout.clear()
-                app.prefs.workoutScreenLayoutId = next
-            } else if (own != null) {
-                app.prefs.workoutScreenLayoutId = com.swonal.kiosk.model.WorkoutScreenStyle.STANDARD.id
-                app.prefs.ownLayout.pick(next, own)
-            }
+            repo.pickLayout(LayoutChoices.after(pickedLayout(), repo.uiStateFlow.value.layoutLibrary))
             styleValTv.text = layoutName(pickedLayout())
             showLayoutNote()
         }

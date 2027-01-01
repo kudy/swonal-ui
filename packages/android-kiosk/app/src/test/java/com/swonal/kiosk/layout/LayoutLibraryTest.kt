@@ -70,6 +70,13 @@ class LayoutLibraryTest {
     }
 
     @Test
+    fun `a file that is gone or unusable now is said before why it was turned off`() {
+        assertTrue("It was deleted." in LayoutChoices.note("gone", OwnLayoutOff.STOPPED_TWICE, library)!!)
+        val broken = LayoutChoices.note("broken", OwnLayoutOff.NOT_BUILT, library)!!
+        assertTrue(OwnLayoutOff.NOT_BUILT.text !in broken && broken.startsWith("Broken: "), broken)
+    }
+
+    @Test
     fun `the row says why the picked layout isn't on the screen`() {
         assertEquals(1, LayoutChoices.note("mine", null, library)!!.lines().size)
         assertEquals(

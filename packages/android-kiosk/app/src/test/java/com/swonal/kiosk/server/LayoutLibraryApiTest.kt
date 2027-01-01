@@ -179,6 +179,37 @@ class LayoutLibraryApiTest {
     }
 
     @Test
+    fun `a pick takes the library as it is now`() {
+        call("PUT", "/mine", TestLayouts.named("mine"))
+        assertTrue(repo.pickLayout("mine"))
+        assertEquals("mine", prefs.ownLayout.wanted()?.id)
+        assertTrue(repo.pickLayout("flow"))
+        assertNull(prefs.ownLayout.pickedId)
+        assertEquals("flow", prefs.workoutScreenLayoutId)
+        call("DELETE", "/mine")
+        assertEquals(false, repo.pickLayout("mine"))
+        assertNull(prefs.ownLayout.pickedId)
+        assertEquals("flow", prefs.workoutScreenLayoutId)
+    }
+
+    @Test
+    fun `an older library never replaces a newer one`() {
+        val newer = listOf(TestLayouts.entry("mine", "Newer"))
+        repo.publishLayouts(5, newer)
+        // A refresh that read earlier and finishes later.
+        repo.publishLayouts(4, listOf(TestLayouts.entry("mine", "Older")))
+        assertEquals(newer, repo.uiStateFlow.value.layoutLibrary)
+    }
+
+    @Test
+    fun `the revision doesn't go down when old tombstones are forgotten`() {
+        (1..3).forEach { call("PUT", "/l$it", TestLayouts.named("l$it")) }
+        val before = call("GET", "").etag
+        call("DELETE", "/l1")
+        assertTrue(call("GET", "").etag!! > before!!)
+    }
+
+    @Test
     fun `the picked layout's copy follows what is uploaded and deleted`() {
         assertEquals(201, call("PUT", "/mine", TestLayouts.named("mine", "Mine")).status)
         prefs.ownLayout.pick("mine", TestLayouts.named("mine", "Mine"))

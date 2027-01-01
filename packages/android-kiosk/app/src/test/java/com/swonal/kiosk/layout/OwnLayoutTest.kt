@@ -14,7 +14,8 @@ class OwnLayoutTest {
 
     private val prefs = MemoryPreferences()
     private var time = 1_000_000L
-    private val own = OwnLayout(prefs) { time }
+    private var processes = 0
+    private val own = OwnLayout(prefs, { time }, "process-0")
     private val file = TestLayouts.named("mine", "Mine")
     private var before: Thread.UncaughtExceptionHandler? = null
 
@@ -26,14 +27,16 @@ class OwnLayoutTest {
     @AfterEach
     fun restoreHandler() = Thread.setDefaultUncaughtExceptionHandler(before)
 
-    /** A start of the app, as MainActivity makes it. */
-    private fun restart() = OwnLayout(prefs) { time }.start()
+    /** A start of the app in a new process, as MainActivity makes it. */
+    private fun restart() = OwnLayout(prefs, { time }, "process-${++processes}").start()
+
+    private fun screen(json: String = file) = OwnScreen("mine", json)
 
     @Test
     fun `nothing is written for a lifter without a layout of their own`() {
         assertNull(own.start())
         own.settled()
-        own.crashed("mine")
+        own.crashed(screen())
         own.clear()
         own.libraryChanged(listOf(TestLayouts.entry("mine")))
         assertTrue(prefs.all.isEmpty(), prefs.all.toString())
@@ -82,15 +85,61 @@ class OwnLayoutTest {
     }
 
     @Test
+    fun `a new file gets its own start, the same file doesn't slip by`() {
+        own.pick("mine", file)
+        restart()
+        // A new version arrives before that screen is up, and the app stops.
+        val newer = TestLayouts.named("mine", "Mine 2", 2)
+        own.libraryChanged(listOf(TestLayouts.entry("mine", json = newer)))
+        assertEquals(screen(newer), restart())
+        assertNull(own.off)
+        // Gone and back with the same content: still that file.
+        own.libraryChanged(emptyList())
+        own.libraryChanged(listOf(TestLayouts.entry("mine", json = newer)))
+        assertNull(restart())
+        assertEquals(OwnLayoutOff.STOPPED_STARTING, own.off)
+    }
+
+    @Test
+    fun `a second screen in the same process takes the mark over`() {
+        own.pick("mine", file)
+        assertEquals(screen(), own.start())
+        assertEquals(screen(), own.start())
+        assertNull(own.off)
+        // The mark is still there for a process that ends before the screen is up.
+        assertNull(restart())
+        assertEquals(OwnLayoutOff.STOPPED_STARTING, own.off)
+    }
+
+    @Test
+    fun `closing writes the mark away at once`() {
+        own.pick("mine", file)
+        own.start()
+        own.settled()
+        assertEquals("apply", prefs.lastWrite)
+        own.start()
+        own.settled(closing = true)
+        assertEquals("commit", prefs.lastWrite)
+    }
+
+    @Test
+    fun `a crash of an older file isn't counted against the new one`() {
+        own.pick("mine", file)
+        own.libraryChanged(listOf(TestLayouts.entry("mine", "Mine 2")))
+        own.crashed(screen())
+        assertNull(prefs.all["own_layout_crashed_at"])
+    }
+
+    @Test
     fun `two crashes within ten minutes turn it off`() {
         own.pick("mine", file)
-        own.crashed("mine")
+        own.crashed(screen())
         assertNull(own.off)
         time += OwnLayout.CRASH_WINDOW_MS
-        own.crashed("mine")
+        own.crashed(screen())
         assertNull(own.off)
         time += OwnLayout.CRASH_WINDOW_MS - 1
-        own.crashed("mine")
+        own.crashed(screen())
         assertEquals(OwnLayoutOff.STOPPED_TWICE, own.off)
         assertNull(restart())
     }
@@ -108,7 +157,7 @@ class OwnLayoutTest {
         assertNull(own.off)
         assertEquals(OwnScreen("mine", file), own.wanted())
         // A crash before the pick is forgotten.
-        own.crashed("mine")
+        own.crashed(screen())
         assertNull(own.off)
     }
 
@@ -127,21 +176,30 @@ class OwnLayoutTest {
         val handled = mutableListOf<Throwable>()
         val system = Thread.UncaughtExceptionHandler { _, e -> handled += e }
         Thread.setDefaultUncaughtExceptionHandler(system)
-        OwnLayoutCrashGuard.reinstallForTest()
+        OwnLayoutCrashGuard.resetForTest()
         own.pick("mine", file)
         val screen = Any()
-        OwnLayoutCrashGuard.watch(screen, own, "mine")
+        OwnLayoutCrashGuard.watch(screen, own, screen())
         val error = RuntimeException("boom")
-        repeat(2) { Thread.getDefaultUncaughtExceptionHandler()!!.uncaughtException(Thread.currentThread(), error) }
-        assertEquals(OwnLayoutOff.STOPPED_TWICE, own.off)
+        fun crash() = Thread.getDefaultUncaughtExceptionHandler()!!.uncaughtException(Thread.currentThread(), error)
+        // Two threads failing on the way down are one crash.
+        repeat(2) { crash() }
+        assertNull(own.off)
         assertEquals(2, handled.size)
+        // The next process crashes too.
+        OwnLayoutCrashGuard.resetForTest()
+        Thread.setDefaultUncaughtExceptionHandler(system)
+        OwnLayoutCrashGuard.watch(screen, own, screen())
+        time += 60_000
+        crash()
+        assertEquals(OwnLayoutOff.STOPPED_TWICE, own.off)
         assertSame(error, handled.first())
         // A newer screen's watch isn't taken away by an older one closing.
         assertEquals(false, OwnLayoutCrashGuard.release(Any()))
         assertEquals(true, OwnLayoutCrashGuard.release(screen))
         own.pick("mine", file)
-        repeat(2) { Thread.getDefaultUncaughtExceptionHandler()!!.uncaughtException(Thread.currentThread(), error) }
-        assertNull(own.off, "a built-in screen's crashes don't count")
+        crash()
+        assertNull(prefs.all["own_layout_crashed_at"], "a built-in screen's crashes don't count")
         assertEquals(4, handled.size)
     }
 }

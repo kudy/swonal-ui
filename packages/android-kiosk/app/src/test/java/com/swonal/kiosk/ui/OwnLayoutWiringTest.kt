@@ -26,10 +26,28 @@ class OwnLayoutWiringTest {
 
     @Test
     fun `the mark goes once the screen has stayed up, or is closed`() {
-        assertTrue("if (own != null) window.decorView.postDelayed(ownLayoutSettled, OwnLayout.SETTLE_MS)" in activity)
+        assertTrue("if (ownScreen != null) window.decorView.postDelayed(ownLayoutSettled, OwnLayout.SETTLE_MS)" in activity)
         val destroy = function("override fun onDestroy()")
         assertTrue("removeCallbacks(ownLayoutSettled)" in destroy)
-        assertTrue("if (OwnLayoutCrashGuard.release(this)) app.prefs.ownLayout.settled()" in destroy)
+        assertTrue("if (OwnLayoutCrashGuard.release(this)) app.prefs.ownLayout.settled(closing = true)" in destroy)
+    }
+
+    @Test
+    fun `a layout that couldn't be built is no longer watched or waited for`() {
+        val broken = function("override fun onCreate(").substringAfter("if (screen.broken) {").substringBefore("setContentView")
+        listOf(
+            "turnOff(OwnLayoutOff.NOT_BUILT)", "OwnLayoutCrashGuard.release(this)", "settled(closing = true)", "ownScreen = null"
+        ).forEach { assertTrue(it in broken, it) }
+    }
+
+    @Test
+    fun `Settings picks through the repository, under the lock the library is published with`() {
+        val settings = source("ui/dialogs/AppSettingsDialog.kt")
+        assertTrue("repo.pickLayout(" in settings)
+        assertFalse("ownLayout.pick(" in settings || "ownLayout.clear(" in settings)
+        val repo = source("net/SwonalRepository.kt")
+        assertTrue("fun pickLayout(id: String): Boolean = synchronized(layoutLock)" in repo)
+        assertTrue("synchronized(layoutLock) {" in repo.substringAfter("internal fun publishLayouts(").substringBefore("\n    }"))
     }
 
     @Test

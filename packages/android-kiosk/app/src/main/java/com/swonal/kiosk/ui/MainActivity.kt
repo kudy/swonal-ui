@@ -337,7 +337,7 @@ class MainActivity : AppCompatActivity() {
         // An own layout comes from its copy in the settings, so the start never waits for the database.
         val own = app.prefs.ownLayout.start()
         ownScreen = own
-        if (own != null) OwnLayoutCrashGuard.watch(this, app.prefs.ownLayout, own.id)
+        if (own != null) OwnLayoutCrashGuard.watch(this, app.prefs.ownLayout, own)
         screen = WorkoutScreenArranger.arrange(binding) {
             own?.json ?: assets.open(screenStyle.asset).bufferedReader().use { it.readText() }
         }
@@ -347,13 +347,16 @@ class MainActivity : AppCompatActivity() {
             screen = BuiltScreen()
             if (own != null) {
                 app.prefs.ownLayout.turnOff(OwnLayoutOff.NOT_BUILT)
+                // What shows now is a built-in screen: nothing more to watch or wait for.
+                OwnLayoutCrashGuard.release(this)
+                app.prefs.ownLayout.settled(closing = true)
                 ownScreen = null
             }
         }
         // Cards the layout has no place for are hidden from the start (Voice must not start without its bar).
         layoutGate = WorkoutLayoutGate(screen.over(WorkoutLayout.DEFAULT))
         setContentView(binding.root)
-        if (own != null) window.decorView.postDelayed(ownLayoutSettled, OwnLayout.SETTLE_MS)
+        if (ownScreen != null) window.decorView.postDelayed(ownLayoutSettled, OwnLayout.SETTLE_MS)
         val cameraPanel = binding.trainerCameraPanel
         cameraPanel.trainerCameraLive.isSelected = true
         floatingTrainerCamera = FloatingTrainerCamera(
@@ -981,7 +984,7 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         // Closed in the usual way: not a layout that failed to start.
         window.decorView.removeCallbacks(ownLayoutSettled)
-        if (OwnLayoutCrashGuard.release(this)) app.prefs.ownLayout.settled()
+        if (OwnLayoutCrashGuard.release(this)) app.prefs.ownLayout.settled(closing = true)
         audioPopup?.dismiss()
         audioPopup = null
         bootMotorOutcomeListener?.let { app.prefs.unregisterBootMotorOutcomeListener(it) }

@@ -11153,12 +11153,12 @@ class SwonalRepository(
 
     // Each stored file's check, so a refresh only checks what changed.
     private val layoutCheckCache = java.util.concurrent.ConcurrentHashMap<String, com.swonal.kiosk.layout.LayoutCheck>()
-    private val layoutRefreshSeq = java.util.concurrent.atomic.AtomicLong(0L)
-    private var layoutPublishedSeq = 0L
+    // Held while the library is published and while a layout is picked, so a pick never uses an older file.
+    private val layoutLock = Any()
+    private var layoutPublishedRevision = -1L
 
     /** Reads this Tonal's own layouts, publishes them and brings the picked one's copy up to date. */
     suspend fun refreshLayoutLibrary() {
-        val mine = layoutRefreshSeq.incrementAndGet()
         val snapshot = runCatching { layoutLibraryStore.snapshot() }.getOrNull() ?: return
         val entries = withContext(Dispatchers.Default) {
             val live = snapshot.layouts.filter { !it.deleted }
@@ -11169,12 +11169,37 @@ class SwonalRepository(
                 }
             }
         }
-        synchronized(layoutRefreshSeq) {
-            if (mine < layoutPublishedSeq) return
-            layoutPublishedSeq = mine
+        publishLayouts(snapshot.revision, entries)
+    }
+
+    /**
+     * Unless a newer library is already out. The revision never goes down: a deleted layout's tombstone carries the
+     * newest one, and the ones forgotten are the oldest.
+     */
+    internal fun publishLayouts(revision: Long, entries: List<com.swonal.kiosk.layout.LayoutLibraryEntry>) {
+        synchronized(layoutLock) {
+            if (revision < layoutPublishedRevision) return
+            layoutPublishedRevision = revision
             prefs.ownLayout.libraryChanged(entries)
             _uiStateFlow.update { if (it.layoutLibrary == entries) it else it.copy(layoutLibrary = entries) }
         }
+    }
+
+    /**
+     * Picks the layout [id] for this Tonal: a built-in one, or one of its own as the library has it now. Nothing
+     * changes, and false, when that can't be used. Quick enough for the main thread.
+     */
+    fun pickLayout(id: String): Boolean = synchronized(layoutLock) {
+        if (id in com.swonal.kiosk.layout.LayoutLibraryRules.RESERVED) {
+            prefs.ownLayout.clear()
+            prefs.workoutScreenLayoutId = id
+            return true
+        }
+        val entry = _uiStateFlow.value.layoutLibrary.firstOrNull { it.id == id && it.problem == null }
+        val file = entry?.record?.json ?: return false
+        prefs.workoutScreenLayoutId = com.swonal.kiosk.model.WorkoutScreenStyle.STANDARD.id
+        prefs.ownLayout.pick(id, file)
+        true
     }
 
     suspend fun onLayoutLibraryChanged(revision: Long) {
