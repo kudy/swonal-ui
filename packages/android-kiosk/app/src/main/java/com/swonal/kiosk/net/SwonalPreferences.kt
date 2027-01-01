@@ -429,6 +429,9 @@ class SwonalPreferences(context: Context) {
         get() = com.swonal.kiosk.model.WorkoutScreenStyle.of(prefs.getString(KEY_WORKOUT_SCREEN_LAYOUT, null)).id
         set(value) = prefs.edit().putString(KEY_WORKOUT_SCREEN_LAYOUT, value).apply()
 
+    /** An own layout picked over [workoutScreenLayoutId], which is then the standard one. Not synced. */
+    val ownLayout: com.swonal.kiosk.layout.OwnLayout by lazy { com.swonal.kiosk.layout.OwnLayout(prefs) }
+
     @Synchronized
     fun clearCredentials() {
         syncGeneration++

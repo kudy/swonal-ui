@@ -213,7 +213,9 @@ data class KioskUiState(
      * The household theme library's live themes, each re-validated by this kiosk's codec (one it
      * can't use has no pack). The home server's copy in server sync mode, this kiosk's own otherwise.
      */
-    val themeLibrary: List<ThemeLibraryEntry> = emptyList()
+    val themeLibrary: List<ThemeLibraryEntry> = emptyList(),
+    /** This Tonal's own layout files, each checked with this app's codec. */
+    val layoutLibrary: List<com.swonal.kiosk.layout.LayoutLibraryEntry> = emptyList()
 ) {
     val activeUser: User?
         get() = users.firstOrNull { it.id == sessionState.activeUserId } ?: users.firstOrNull()
@@ -2685,6 +2687,7 @@ class SwonalRepository(
             refreshRestTimerSettings(state.users)
             refreshScreenPrefs()
             refreshThemeLibrary()
+            refreshLayoutLibrary()
             // Every lifter's default, so starting another lifter's routine or a partner rotation
             // resolves their attachment without waiting for them to become the active user first.
             loadPreferredAccessories(state.users.map { it.id })
@@ -11143,6 +11146,40 @@ class SwonalRepository(
     suspend fun onThemeLibraryChanged(revision: Long) {
         refreshThemeLibrary()
         emitLocalBroadcast("themes_updated") { put("revision", revision) }
+    }
+
+    /** This Tonal's own layouts on its database (see [com.swonal.kiosk.db.DbLayoutLibraryStore]). */
+    val layoutLibraryStore: com.swonal.kiosk.db.DbLayoutLibraryStore by lazy { com.swonal.kiosk.db.DbLayoutLibraryStore(localDb) }
+
+    // Each stored file's check, so a refresh only checks what changed.
+    private val layoutCheckCache = java.util.concurrent.ConcurrentHashMap<String, com.swonal.kiosk.layout.LayoutCheck>()
+    private val layoutRefreshSeq = java.util.concurrent.atomic.AtomicLong(0L)
+    private var layoutPublishedSeq = 0L
+
+    /** Reads this Tonal's own layouts, publishes them and brings the picked one's copy up to date. */
+    suspend fun refreshLayoutLibrary() {
+        val mine = layoutRefreshSeq.incrementAndGet()
+        val snapshot = runCatching { layoutLibraryStore.snapshot() }.getOrNull() ?: return
+        val entries = withContext(Dispatchers.Default) {
+            val live = snapshot.layouts.filter { !it.deleted }
+            layoutCheckCache.keys.retainAll(live.mapNotNull { it.json }.toSet())
+            live.mapNotNull { record ->
+                com.swonal.kiosk.layout.LayoutLibraryEntry.of(record) { json ->
+                    layoutCheckCache.getOrPut(json) { com.swonal.kiosk.layout.LayoutCheck.of(json) }
+                }
+            }
+        }
+        synchronized(layoutRefreshSeq) {
+            if (mine < layoutPublishedSeq) return
+            layoutPublishedSeq = mine
+            prefs.ownLayout.libraryChanged(entries)
+            _uiStateFlow.update { if (it.layoutLibrary == entries) it else it.copy(layoutLibrary = entries) }
+        }
+    }
+
+    suspend fun onLayoutLibraryChanged(revision: Long) {
+        refreshLayoutLibrary()
+        emitLocalBroadcast("layouts_updated") { put("revision", revision) }
     }
 
     fun createHouseholdUser(name: String, accentHex: String) {
