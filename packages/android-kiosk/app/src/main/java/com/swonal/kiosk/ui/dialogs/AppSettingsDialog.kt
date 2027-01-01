@@ -20,6 +20,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.flow.combine
 import com.swonal.kiosk.BuildConfig
 import com.swonal.kiosk.history.HistoryCalendar
+import com.swonal.kiosk.layout.LayoutChoices
 import com.swonal.kiosk.model.AccessoryCatalog
 import com.swonal.kiosk.model.ArmPositionSets
 import com.swonal.kiosk.model.AutoCompleteSetTimer
@@ -899,13 +900,37 @@ open class AppSettingsDialog : BaseSwonalDialog() {
         val layoutNames = com.swonal.kiosk.model.WorkoutScreenStyle.ALL.associate { style ->
             style.id to style.name { path -> requireContext().assets.open(path).bufferedReader().use { it.readText() } }
         }
-        val (styleRow, styleValTv) = makeLargeToggleRow("Layout", layoutNames.getValue(app.prefs.workoutScreenLayoutId))
+        // After the built-in ones come this Tonal's own (LayoutChoices), added through /api/layouts.
+        fun pickedLayout(): String = app.prefs.ownLayout.pickedId ?: app.prefs.workoutScreenLayoutId
+        fun layoutName(id: String): String =
+            layoutNames[id] ?: repo.uiStateFlow.value.layoutLibrary.firstOrNull { it.id == id }?.name ?: id
+        fun layoutNote(): String? = LayoutChoices.note(
+            app.prefs.ownLayout.pickedId, app.prefs.ownLayout.off, repo.uiStateFlow.value.layoutLibrary
+        )
+        val (styleRow, styleValTv) = makeLargeToggleRow("Layout", layoutName(pickedLayout()))
+        val ownLayoutNote = makeRowNote(layoutNote().orEmpty())
+        fun showLayoutNote() {
+            val note = layoutNote()
+            ownLayoutNote.text = note.orEmpty()
+            ownLayoutNote.visibility = if (note == null) View.GONE else View.VISIBLE
+        }
         styleRow.setOnClickListener {
-            val next = com.swonal.kiosk.model.WorkoutScreenStyle.after(app.prefs.workoutScreenLayoutId)
-            app.prefs.workoutScreenLayoutId = next.id
-            styleValTv.text = layoutNames.getValue(next.id)
+            val library = repo.uiStateFlow.value.layoutLibrary
+            val next = LayoutChoices.after(pickedLayout(), library)
+            val own = library.firstOrNull { it.id == next }?.record?.json
+            if (next in layoutNames) {
+                app.prefs.ownLayout.clear()
+                app.prefs.workoutScreenLayoutId = next
+            } else if (own != null) {
+                app.prefs.workoutScreenLayoutId = com.swonal.kiosk.model.WorkoutScreenStyle.STANDARD.id
+                app.prefs.ownLayout.pick(next, own)
+            }
+            styleValTv.text = layoutName(pickedLayout())
+            showLayoutNote()
         }
         screenCard.addView(styleRow)
+        showLayoutNote()
+        screenCard.addView(ownLayoutNote)
         screenCard.addView(makeRowNote(
             "For everyone on this Tonal. Flow puts the routine progress on top and the modes in one row, and shows the form demo video where the arm setup was, once the arms read right. " +
                 "It changes a few seconds after Settings is closed, once the weight is off, no set is in progress and nobody touches the screen, or else when the app next starts."
