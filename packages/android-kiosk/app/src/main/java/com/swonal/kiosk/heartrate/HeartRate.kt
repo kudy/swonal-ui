@@ -77,8 +77,8 @@ data class HeartRateLiveSnapshot(
     val zones: HeartRateZones? = null
 )
 
-/** Whether [lifterId] is shown this reading: their own watch, or one that is nobody's in particular. */
-fun HeartRateLiveSnapshot.isFor(lifterId: String?): Boolean = userId == null || userId == lifterId
+/** Whether [lifterId] is shown this reading: not when it is another lifter's. With no lifter picked, it is. */
+fun HeartRateLiveSnapshot.isFor(lifterId: String?): Boolean = lifterId == null || userId == null || userId == lifterId
 
 /** Persisted per-workout heart-rate summary stored on WorkoutSession and synced to server-app. */
 @Serializable

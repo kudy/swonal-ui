@@ -144,7 +144,7 @@ class ValueReadingsTest {
     fun `a watch is shown to its own lifter, and one without an owner to anyone`() {
         assertTrue(heart.isFor("a"))
         assertFalse(heart.isFor("b"))
-        assertFalse(heart.isFor(null))
+        assertTrue(heart.isFor(null))
         assertTrue(heart.copy(userId = null).isFor("b"))
         assertTrue(heart.copy(userId = null).isFor(null))
     }
