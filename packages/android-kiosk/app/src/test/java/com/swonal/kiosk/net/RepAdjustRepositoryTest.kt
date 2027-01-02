@@ -710,6 +710,137 @@ class RepAdjustRepositoryTest {
         assertEquals(1, repo.setRepCountFlow.value, "the 3 logged reps are not counted again")
     }
 
+    @Test
+    fun `a rest after rep 1 seen in the cables starts no countdown under load, weight off does`() = withRepo {
+        repo.setAutoCompleteTimerSec(60)
+        withTimeout(5_000) { while (repo.uiStateFlow.value.autoCompleteTimerSec != 60) delay(20) }
+        startRoutine(targetReps = 5)
+        var ms = 0L
+        repo.assistedRepClockForTest = { ms }
+        fun frame(pos: Double, on: Boolean = true) {
+            ms += 40
+            repo.handleLocalTelemetryFrame(
+                TelemetryFrame(weightEnabled = on, leftCable = CableData(position = pos), rightCable = CableData(position = pos))
+            )
+        }
+        frame(200.0, on = false)
+        for (i in 0..20) frame(200.0 + 11 * i)
+        for (i in 0..20) frame(420.0 - 11 * i)
+        // The detector's own stop first, so all of the wait below is with rep 1 counted
+        repeat(10) { frame(200.0) }
+        assertEquals(1, repo.setRepCountFlow.value)
+        // Still at the bottom for longer than the countdown's own settle time
+        repeat(15) {
+            delay(100)
+            frame(200.0)
+        }
+        assertNull(repo.uiStateFlow.value.autoCompleteCountdown)
+        frame(200.0, on = false)
+        assertNotNull(repo.uiStateFlow.value.autoCompleteCountdown)
+    }
+
+    /** Local frames with both cables at a position, each 40 ms after the last. */
+    private class Cables(private val repo: SwonalRepository) {
+        private var ms = 0L
+
+        init {
+            repo.assistedRepClockForTest = { ms }
+        }
+
+        fun frame(
+            pos: Double, on: Boolean = true, linkLost: Boolean = false, reps: Int = 0, lb: Double = 0.0,
+            mode: String = "standard", baseLb: Double? = null
+        ) {
+            ms += 40
+            repo.handleLocalTelemetryFrame(
+                TelemetryFrame(
+                    weightEnabled = on, linkLost = linkLost, repCount = reps, targetWeightLb = lb, profileMode = mode,
+                    motorBaseWeightLb = baseLb, leftCable = CableData(position = pos), rightCable = CableData(position = pos)
+                )
+            )
+        }
+
+        /** One rep out and back from 200, then held. */
+        fun rep(lb: Double = 0.0, mode: String = "standard", baseLb: Double? = null, holdLb: Double? = baseLb) {
+            for (i in 0..20) frame(200.0 + 11 * i, lb = lb, mode = mode, baseLb = baseLb)
+            for (i in 0..20) frame(420.0 - 11 * i, lb = lb, mode = mode, baseLb = baseLb)
+            repeat(15) { frame(200.0, lb = lb, mode = mode, baseLb = holdLb) }
+        }
+    }
+
+    @Test
+    fun `a lost motor board link reading off starts no new engagement`() = withRepo {
+        freeLift(calfId)
+        val cables = Cables(repo)
+        cables.frame(200.0, on = false)
+        cables.frame(200.0)
+        cables.frame(200.0, on = false, linkLost = true)
+        cables.frame(200.0)
+        cables.rep()
+        assertEquals(0, repo.setRepCountFlow.value)
+        cables.frame(200.0, on = false)
+        cables.frame(200.0)
+        cables.rep()
+        assertEquals(1, repo.setRepCountFlow.value)
+    }
+
+    @Test
+    fun `rep 1 is seen when the first frame of a new exercise already has the weight on`() = withRepo {
+        freeLift(calfId)
+        val cables = Cables(repo)
+        cables.frame(200.0, on = false)
+        freeLift(repo.uiStateFlow.value.exercises.first { it.id != calfId }.id)
+        cables.frame(200.0)
+        cables.rep()
+        assertEquals(1, repo.setRepCountFlow.value)
+    }
+
+    @Test
+    fun `a minus one on rep 1 seen in the cables leaves a later load change off the held reps`() = withRepo {
+        freeLift(calfId)
+        val cables = Cables(repo)
+        cables.frame(200.0, on = false, lb = 15.0)
+        for (n in listOf(0, 2, 5)) cables.frame(200.0, lb = 15.0, reps = n)
+        cables.frame(200.0, on = false, lb = 15.0)
+        cables.frame(200.0, lb = 15.0)
+        cables.rep(lb = 15.0)
+        assertEquals(6, repo.setRepCountFlow.value)
+        assertTrue(repo.adjustSetReps(-1))
+        cables.frame(200.0, lb = 25.0)
+        cables.frame(200.0, on = false, lb = 25.0)
+        assertEquals(5, repo.setRepCountFlow.value)
+        repo.logCompletedSet()
+        withTimeout(5_000) { while (sets().isEmpty()) delay(20) }
+        assertEquals(listOf(5 to 15.0), sets().map { it.repsCompleted to it.weightLb })
+    }
+
+    @Test
+    fun `a minus one takes back the lighter rep at once, also when the board's count is the next frame`() = withRepo {
+        freeLift(calfId)
+        val cables = Cables(repo)
+        fun frame(reps: Int = 0, on: Boolean = true, lighter: Boolean = false) =
+            cables.frame(200.0, on, reps = reps, lb = 30.0, mode = "burnout", baseLb = if (lighter) 20.0 else 30.0)
+        frame(on = false)
+        // Three reps, the last two lighter, after the engagement's own settle time
+        repeat(60) { frame() }
+        frame(1)
+        for (n in 2..3) {
+            repeat(5) { frame(n - 1, lighter = true) }
+            frame(n, lighter = true)
+        }
+        frame(on = false)
+        repeat(60) { frame() }
+        cables.rep(lb = 30.0, mode = "burnout", baseLb = 20.0, holdLb = 30.0)
+        assertEquals(4, repo.setRepCountFlow.value)
+        assertTrue(repo.adjustSetReps(-1))
+        frame(2)
+        frame(on = false)
+        assertEquals(5, repo.setRepCountFlow.value)
+        repo.logCompletedSet()
+        withTimeout(5_000) { while (sets().isEmpty()) delay(20) }
+        assertEquals(listOf(2), sets().map { it.assistedReps })
+    }
+
     private suspend fun Harness.freeLift(id: String) {
         repo.selectFreeExercise(repo.uiStateFlow.value.exercises.first { it.id == id })
         withTimeout(5_000) { while (repo.uiStateFlow.value.activeExerciseId != id) delay(20) }
@@ -808,6 +939,45 @@ class RepAdjustRepositoryTest {
         assertEquals(listOf(3 to 15.0, 2 to 16.0), sets().map { it.repsCompleted to it.weightLb })
         assertEquals(1, repo.localEngine.listSessions("u-alex").size, "one Free Lift session")
         scope.cancel()
+    }
+
+    @Test
+    fun `one rep at a new weight, seen only in the cables, saves the held reps and is kept itself`() = withRepo {
+        for (takeBack in listOf(false, true)) {
+            freeLift(calfId)
+            val before = sets().size
+            var ms = 0L
+            repo.assistedRepClockForTest = { ms }
+            fun frame(pos: Double, lb: Double, on: Boolean = true, reps: Int = 0) {
+                ms += 40
+                repo.handleLocalTelemetryFrame(
+                    TelemetryFrame(
+                        weightEnabled = on, repCount = reps, targetWeightLb = lb,
+                        leftCable = CableData(position = pos), rightCable = CableData(position = pos)
+                    )
+                )
+            }
+            frame(200.0, 15.0, on = false)
+            for (n in listOf(0, 2, 3)) frame(200.0, 15.0, reps = n)
+            frame(200.0, 15.0, on = false)
+            assertEquals(3, repo.setRepCountFlow.value)
+            frame(200.0, 16.0, on = false)
+            // As the V1 board: 0 all through rep 1
+            for (i in 0..20) frame(200.0 + 11 * i, 16.0)
+            for (i in 0..20) frame(420.0 - 11 * i, 16.0)
+            repeat(15) { frame(200.0, 16.0) }
+            assertEquals(1, repo.setRepCountFlow.value)
+            withTimeout(5_000) { while (sets().size < before + 1) delay(20) }
+            if (takeBack) repo.adjustSetReps(-1)
+            frame(200.0, 16.0, on = false)
+            assertEquals(if (takeBack) 0 else 1, repo.setRepCountFlow.value)
+            if (!takeBack) repo.logCompletedSet()
+            val expected = listOf(3 to 15.0) + if (takeBack) emptyList() else listOf(1 to 16.0)
+            withTimeout(5_000) { while (sets().size < before + expected.size) delay(20) }
+            delay(300)
+            assertEquals(expected, sets().drop(before).map { it.repsCompleted to it.weightLb }, "take back: $takeBack")
+            repo.assistedRepClockForTest = null
+        }
     }
 
     @Test

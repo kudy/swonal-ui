@@ -489,6 +489,21 @@ class SwonalDatabase(
             );
             """.trimIndent()
         )
+        // This Tonal's own layout files (layout/LayoutLibrary.kt). json is null for a deleted one (a tombstone).
+        c.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS layout_library (
+                id TEXT PRIMARY KEY,
+                version INTEGER NOT NULL,
+                name TEXT NOT NULL,
+                author TEXT NOT NULL DEFAULT '',
+                json TEXT,
+                deleted INTEGER NOT NULL DEFAULT 0,
+                updated_at TEXT NOT NULL,
+                revision INTEGER NOT NULL
+            );
+            """.trimIndent()
+        )
         c.execSQL(
             """
             CREATE TABLE IF NOT EXISTS app_settings (

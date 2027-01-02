@@ -2,6 +2,21 @@
 
 Short, human-readable release notes for Swonal UI. Each version section below is automatically published to GitHub Releases and displayed inside the Android Kiosk **App Update** dialog.
 
+## [2.68.1](https://github.com/brombomb/swonal-ui/compare/v2.68.0...v2.68.1) (2027-01-02)
+
+
+### Bug Fixes
+
+* **daemon,kiosk:** notice when the motor board turns the weight off by itself ([#468](https://github.com/brombomb/swonal-ui/issues/468)) ([f447b48](https://github.com/brombomb/swonal-ui/commit/f447b4871ee3fe0490e06a0a1a780a51e5bcf2d0))
+* **daemon:** resend the profile when turning the weight on and confirm the board engaged ([#422](https://github.com/brombomb/swonal-ui/issues/422)) ([99bebb1](https://github.com/brombomb/swonal-ui/commit/99bebb13a2c8ded5a463d807fbe635213b52633c))
+
+## [2.68.0](https://github.com/brombomb/swonal-ui/compare/v2.67.0...v2.68.0) (2027-01-02)
+
+
+### New Features
+
+* **daemon,kiosk:** opt-in rep counting for calf raises and shrugs ([#466](https://github.com/brombomb/swonal-ui/issues/466)) ([c660770](https://github.com/brombomb/swonal-ui/commit/c660770a1a2057b7dcdc5af1257cd5d7dfe556ec))
+
 ## [2.67.0](https://github.com/brombomb/swonal-ui/compare/v2.66.0...v2.67.0) (2027-01-02)
 
 

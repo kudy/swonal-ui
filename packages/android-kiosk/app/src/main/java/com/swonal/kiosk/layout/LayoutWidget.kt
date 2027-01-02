@@ -84,7 +84,7 @@ data class WidgetVersion(
     val inPanel: Boolean = true
 )
 
-private val BAR = setOf(LayoutArea.TOP)
+private val TOP_BAR = setOf(LayoutArea.TOP)
 private val ROWS = setOf(LayoutArea.UPPER, LayoutArea.LOWER, LayoutArea.BOTTOM)
 private val SIDES = setOf(LayoutArea.LEFT, LayoutArea.RIGHT)
 
@@ -108,7 +108,7 @@ enum class LayoutWidget(
     val versions: List<WidgetVersion>,
     val views: List<String>,
     val card: WorkoutCard? = null
-) {
+) : WidgetKey {
     // Required
     EXERCISE(
         "exercise", "Exercise name, set number, target",
@@ -172,19 +172,19 @@ enum class LayoutWidget(
     LIFTER(
         "lifter", "Who's lifting, switching, and taking turns",
         LayoutLevel.Reachable(),
-        listOf(WidgetVersion("bar", 220, 48, BAR)),
+        listOf(WidgetVersion("bar", 220, 48, TOP_BAR)),
         listOf("profilePillsContainer", "btnPartnerMode")
     ),
     STATUS(
         "status", "Whether the Tonal is connected",
         LayoutLevel.Reachable(),
-        listOf(WidgetVersion("dot", 40, 48, BAR)),
+        listOf(WidgetVersion("dot", 40, 48, TOP_BAR)),
         listOf("btnHardwareStatus")
     ),
     MENU(
         "menu", "Calendar, phone, friends, history, settings",
         LayoutLevel.Reachable(),
-        listOf(WidgetVersion("bar", 330, 48, BAR)),
+        listOf(WidgetVersion("bar", 330, 48, TOP_BAR)),
         listOf("btnCalendar", "btnCompanionQr", "btnSwocial", "btnHistory", "btnQuickPrefs")
     ),
 
@@ -278,7 +278,7 @@ enum class LayoutWidget(
     AUDIO(
         "audio", "Volume and Voice",
         LayoutLevel.Optional,
-        rows("bar", 480, 48) + WidgetVersion("button", 48, 48, BAR, inPanel = false),
+        rows("bar", 480, 48) + WidgetVersion("button", 48, 48, TOP_BAR, inPanel = false),
         listOf("deviceVolumeRow", "btnAudioControls"),
         WorkoutCard.AUDIO
     ),
@@ -288,7 +288,24 @@ enum class LayoutWidget(
         rows("bar", 360, 48),
         listOf("inlineCoachRow"),
         WorkoutCard.COACH
+    ),
+
+    // Renderers: they draw the channels the file names ([LayoutChannel]), in views of their own.
+    NUMBER(
+        "number", "A live reading as a number",
+        LayoutLevel.Optional,
+        rows("number", 120, 60),
+        emptyList()
+    ),
+    BAR(
+        "bar", "One or two live readings as bars",
+        LayoutLevel.Optional,
+        rows("bar", 200, 36),
+        emptyList()
     );
+
+    /** A renderer can be on the screen more than once, with another `of` each time. */
+    val repeats: Boolean get() = this == NUMBER || this == BAR
 
     val defaultVersion: WidgetVersion get() = versions.first()
 

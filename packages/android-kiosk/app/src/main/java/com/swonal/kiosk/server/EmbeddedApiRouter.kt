@@ -50,6 +50,7 @@ import com.swonal.kiosk.net.REMOTE_START_WEIGHT_UNKNOWN
 import com.swonal.kiosk.net.SwonalRepository
 import com.swonal.kiosk.sync.CloudSyncManager
 import com.swonal.kiosk.theme.ThemeApiResponse
+import com.swonal.kiosk.layout.LayoutLibraryApi
 import com.swonal.kiosk.theme.ThemeLibraryApi
 import com.swonal.kiosk.util.IsoTime
 import com.swonal.kiosk.util.UrlSecurity
@@ -194,6 +195,7 @@ class EmbeddedApiRouter(
             "agent-call" -> handleAgentCall(session, m, segs)
             "tls" -> handleTls(m, segs)
             "themes" -> handleThemes(session, m, segs)
+            "layouts" -> handleLayouts(session, m, segs)
             else -> server.jsonError(Status.NOT_FOUND, "Unknown API route: $path")
         }
     }
@@ -293,6 +295,49 @@ class EmbeddedApiRouter(
         if (changed) {
             val revision = (r.body["theme"] as? JsonObject)?.get("revision")?.jsonPrimitive?.longOrNull ?: 0L
             repo.onThemeLibraryChanged(revision)
+        }
+        val status = Status.values().firstOrNull { it.requestStatus == r.status } ?: Status.INTERNAL_ERROR
+        return server.jsonResponse(status, SwonalJson.encodeToString(JsonObject.serializer(), r.body))
+            .apply { if (closeAfter) closeConnection(true) }
+    }
+
+    /**
+     * This Tonal's own layout files ([LayoutLibraryApi]), answered as [handleThemes] does, behind the same sign-in.
+     * Writable in server sync mode too: the home server holds no layouts yet.
+     */
+    private suspend fun handleLayouts(session: IHTTPSession, m: Method, segs: List<String>): Response {
+        val store = repo.layoutLibraryStore
+        // A body counts only when sent as application/json, and is read either way (see [handleThemes]).
+        fun body(): String {
+            val raw = server.readRequestBody(session)
+            val type = session.headers["content-type"]?.substringBefore(';')?.trim()?.lowercase(Locale.US)
+            return if (type == "application/json") raw else ""
+        }
+        val id = segs.getOrNull(2)
+        var closeAfter = false
+        val r: ThemeApiResponse = try { when {
+            segs.size == 2 && m == Method.GET -> {
+                val list = LayoutLibraryApi.list(store)
+                val etag = "\"layouts-${list.body["revision"]}\""
+                if (session.headers["if-none-match"]?.split(',')?.any { it.trim() == etag } == true) {
+                    return fi.iki.elonen.NanoHTTPD.newFixedLengthResponse(Status.NOT_MODIFIED, "application/json", "")
+                        .apply { addHeader("ETag", etag) }
+                }
+                return server.jsonResponse(Status.OK, SwonalJson.encodeToString(JsonObject.serializer(), list.body))
+                    .apply { addHeader("ETag", etag) }
+            }
+            segs.size == 3 && id == "validate" && m == Method.POST -> LayoutLibraryApi.validate(body())
+            segs.size == 3 && id != null && m == Method.GET -> LayoutLibraryApi.get(store, id)
+            segs.size == 3 && id != null && m == Method.PUT -> LayoutLibraryApi.put(store, id, body(), IsoTime.nowIso())
+            segs.size == 3 && id != null && m == Method.DELETE -> LayoutLibraryApi.delete(store, id)
+            else -> return server.jsonError(Status.NOT_FOUND, "Unknown API route: /${segs.joinToString("/")}")
+        } } catch (tooBig: PayloadTooLargeException) {
+            closeAfter = !discardRefusedBody(session)
+            LayoutLibraryApi.error(413, "too_large", "Body exceeds max limit")
+        }
+        if ((r.body["changed"] as? JsonPrimitive)?.booleanOrNull == true) {
+            val revision = (r.body["layout"] as? JsonObject)?.get("revision")?.jsonPrimitive?.longOrNull ?: 0L
+            repo.onLayoutLibraryChanged(revision)
         }
         val status = Status.values().firstOrNull { it.requestStatus == r.status } ?: Status.INTERNAL_ERROR
         return server.jsonResponse(status, SwonalJson.encodeToString(JsonObject.serializer(), r.body))
