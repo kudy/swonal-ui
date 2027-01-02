@@ -1,6 +1,9 @@
 package com.swonal.kiosk.ui
 
 import android.animation.ObjectAnimator
+import android.text.style.RelativeSizeSpan
+import android.text.Spanned
+import android.text.SpannableStringBuilder
 import android.animation.ValueAnimator
 import android.content.Context
 import android.content.Intent
@@ -16,8 +19,6 @@ import android.media.AudioManager
 import android.os.Bundle
 import android.os.SystemClock
 import android.text.SpannableString
-import android.text.Spanned
-import android.text.style.RelativeSizeSpan
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -103,6 +104,7 @@ import com.swonal.kiosk.layout.OwnLayoutOff
 import com.swonal.kiosk.layout.OwnScreen
 import com.swonal.kiosk.model.PrHit
 import com.swonal.kiosk.model.RepAdjustPolicy
+import com.swonal.kiosk.model.PerArmCount
 import com.swonal.kiosk.model.SidesLabel
 import com.swonal.kiosk.model.StartPointNotice
 import com.swonal.kiosk.model.SwonalJson
@@ -247,7 +249,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     // 30Hz hot-path state caches (eliminates per-frame Drawable allocations & requestLayout() storms!)
-    private var lastRepCount: Int = Int.MIN_VALUE
     /** The −1 / +1 buttons' last rendered state (see [renderRepAdjust]); null forces a render. */
     private var lastRepAdjustButtons: RepAdjustPolicy.Buttons? = null
     private var lastWeightCenterInfo: String = ""
@@ -2028,16 +2029,15 @@ class MainActivity : AppCompatActivity() {
                 // one the count shown no longer has.
                 launch {
                     repo.lighterRepsFlow.collect { shown ->
-                        binding.tvRepsLabel.text = RepAdjustPolicy.label(repo.setRepAdjustmentFlow.value)
-                        renderCompletedReps(shown.fullReps)
+                        renderRepCount()
                         renderLighterReps(shown)
                     }
                 }
 
                 // 1b'. The lifter's −1 / +1 correction: named in the label, and it can enable −1 at 0 reps.
                 launch {
-                    repo.setRepAdjustmentFlow.collect { adjustment ->
-                        binding.tvRepsLabel.text = RepAdjustPolicy.label(adjustment)
+                    repo.setRepAdjustmentFlow.collect {
+                        renderRepCount()
                         renderRepAdjust()
                     }
                 }
@@ -2099,7 +2099,16 @@ class MainActivity : AppCompatActivity() {
                 }
 
                 // Rep bars card: the repository works the reps out, the view draws them
-                launch { repo.repBarsFlow.collect { binding.repBarsView.update(it) } }
+                launch {
+                    repo.repBarsFlow.collect {
+                        binding.repBarsView.update(it)
+                        renderRepCount()
+                    }
+                }
+                // The split under the label is for alternating moves on handles only
+                launch {
+                    repo.uiStateFlow.map { perArmApplies(it) }.distinctUntilChanged().collect { renderRepCount() }
+                }
 
                 // 2. High-Frequency 30Hz VBT & Symmetry Metrics
                 launch {
@@ -2359,7 +2368,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun resetHotPathCaches() {
-        lastRepCount = Int.MIN_VALUE
+        shownRepCount = null
+        shownRepsLabel = null
         lastRepAdjustButtons = null
         lastWeightCenterInfo = ""
         lastArmSyncKey = ""
@@ -2379,11 +2389,39 @@ class MainActivity : AppCompatActivity() {
         lastPartnerKey = ""
     }
 
-    /** The set's full-weight reps; the lighter ones show beside them ([renderLighterReps]). */
-    private fun renderCompletedReps(full: Int) {
-        if (full != lastRepCount) {
-            lastRepCount = full
-            binding.tvCompletedReps.text = full.toString()
+    private fun perArmApplies(ui: KioskUiState): Boolean =
+        PerArmCount.applies(SidesLabel.sidesOf(ui.activeExercise), ui.activeAccessory)
+
+    /** What [renderRepCount] last showed: the number, and its label with the split. */
+    private var shownRepCount: Int? = null
+    private var shownRepsLabel: Any? = null
+
+    /**
+     * The set's full-weight reps (the lighter ones show beside them, [renderLighterReps]) and, for an alternating
+     * move, "L 5 · R 5" under the COMPLETED REPS label ([PerArmCount]). Not under the number: that made the deck
+     * taller and moved +1 as the split grew. The second line is there, blank, while there is nothing to split, so
+     * nothing moves as reps arrive. All of it comes from here, so the two arms always add up to the number.
+     */
+    private fun renderRepCount() {
+        val repo = app.repository
+        // Read here, not kept from the last call: this also runs after a theme change, before the count is collected
+        val count = repo.lighterRepsFlow.value.fullReps
+        if (count != shownRepCount) {
+            shownRepCount = count
+            binding.tvCompletedReps.text = count.toString()
+        }
+        val label = RepAdjustPolicy.label(repo.setRepAdjustmentFlow.value)
+        val applies = perArmApplies(repo.uiStateFlow.value)
+        val arms = if (applies) PerArmCount.of(repo.repBarsFlow.value, count) else null
+        val key = listOf(label, applies, arms)
+        if (key == shownRepsLabel) return
+        shownRepsLabel = key
+        val view = binding.tvRepsLabel
+        view.contentDescription = arms?.let { "$label. ${it.spoken}" }
+        view.text = if (!applies) label else SpannableStringBuilder("$label\n").apply {
+            val start = length
+            append(arms?.text ?: "\u00A0")
+            setSpan(RelativeSizeSpan(PER_ARM_TEXT_SCALE), start, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
     }
 
@@ -3885,6 +3923,7 @@ class MainActivity : AppCompatActivity() {
         // Set Control Deck
         binding.tvRepsLabel.setTextColor(p.textMuted)
         binding.tvCompletedReps.setTextColor(p.textPrimary)
+        renderRepCount()
         binding.tvTargetReps.setTextColor(p.textMuted)
         binding.tvLighterReps.setTextColor(p.textMuted)
         binding.btnRepMinus.background = p.elevatedPillDrawable(d, 12f)
@@ -4679,6 +4718,8 @@ class MainActivity : AppCompatActivity() {
 
     private companion object {
         const val SUMMARY_TAG = "summary"
+        /** "L 5 · R 5" against its 10.5sp label: about 16sp, and with two digits each no wider than the label. */
+        const val PER_ARM_TEXT_SCALE = 1.5f
         /** Smallest touch area for a control on the wall screen (AGENTS.md: >= 48dp). */
         const val MIN_TOUCH_TARGET_DP = 48f
         const val STATE_PENDING_SUMMARY = "pr13.pendingSummary"

@@ -4658,7 +4658,8 @@ class SwonalRepository(
             setRepTracker.setReps, setRepTracker.countedReps, setRepTracker.generation, setRepTracker.countId,
             lighter, assist, ui.currentStep, setRepTracker.carriedReps, setRepTracker.pausedReps,
             SidesLabel.sidesOf(ui.activeExercise) == ExerciseFields.SIDES_ALTERNATING &&
-                ui.activeAccessory.equals(Accessories.HANDLES, ignoreCase = true)
+                ui.activeAccessory.equals(Accessories.HANDLES, ignoreCase = true),
+            setRepTracker.adjustment
         )
         _repBarsFlow.value = repBars.state()
     }
