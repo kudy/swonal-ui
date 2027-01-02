@@ -14786,12 +14786,12 @@ class SwonalRepository(
     internal var beforeSetupStartForTest: (suspend () -> Unit)? = null
 
     /** [startFirstSetup] for a routine the Companion runs (the kiosk shows no step of it). */
-    fun startCompanionSetup(seconds: Int) {
+    fun startCompanionSetup(seconds: Int): Job? {
         val asked = _uiStateFlow.value
-        val uid = asked.activeUser?.id ?: return
+        val uid = asked.activeUser?.id ?: return null
         val sessionId = asked.sessionState.activeSessionId
         val setsLogged = committedSetSeq.get()
-        scope.launch {
+        return scope.launch {
             startSetup(uid, seconds, restBefore = asked.sessionState.restTimerEndsAt) {
                 // Not once a set was logged: that one's rest runs now
                 committedSetSeq.get() == setsLogged && it.routineSteps.isEmpty() && it.activeUser?.id == uid && it.sessionState.activeSessionId == sessionId

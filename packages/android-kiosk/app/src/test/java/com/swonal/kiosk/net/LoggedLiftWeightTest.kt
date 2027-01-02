@@ -362,8 +362,7 @@ class LoggedLiftWeightTest {
         repo.skipRestTimer()
         awaitTrue("over") { !repo.uiStateFlow.value.restIsSetup }
         runBlocking { repo.localEngine.setRestTimerEnabled("u-alex", false) }
-        repo.startCompanionSetup(90)
-        Thread.sleep(300)
+        runBlocking { repo.startCompanionSetup(90)!!.join() }
         assertTrue(restLeft() <= 0)
     }
 
@@ -372,11 +371,11 @@ class LoggedLiftWeightTest {
         val started = CountDownLatch(1)
         val go = CountDownLatch(1)
         repo.beforeSetupStartForTest = { started.countDown(); go.await(5, TimeUnit.SECONDS) }
-        repo.startCompanionSetup(90)
+        val setup = repo.startCompanionSetup(90)!!
         assertTrue(started.await(5, TimeUnit.SECONDS))
         repo.addRestSeconds(40)
         go.countDown()
-        Thread.sleep(400)
+        runBlocking { setup.join() }
         assertTrue(restLeft() in 30..40, "${restLeft()}")
         assertFalse(repo.uiStateFlow.value.restIsSetup)
         // One running from before the routine gives way
