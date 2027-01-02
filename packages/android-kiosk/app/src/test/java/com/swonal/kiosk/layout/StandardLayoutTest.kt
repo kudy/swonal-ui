@@ -82,8 +82,8 @@ class StandardLayoutTest {
             // A widget's other views are in the same strip of the column as its main one.
             fun strip(id: String) = (sequenceOf(view(id)) + view(id).parents()).first { it.parentNode === column }
             rows.flatMap { it.items }.map { (it as LayoutItem.Widget).widget }.forEach { widget ->
-                // The speaker button is audio's other version, up in the top bar.
-                val drawn = widget.views - "btnAudioControls"
+                // The speaker and heart rate buttons are other versions of their widgets, up in the top bar.
+                val drawn = widget.views - "btnAudioControls" - "btnHeartRateTop"
                 assertEquals(1, drawn.map(::strip).distinct().size, "${widget.id} is split over the column")
             }
         }
@@ -138,10 +138,10 @@ class StandardLayoutTest {
     }
 
     @Test
-    fun `every widget is on the standard screen`() {
+    fun `every widget is on the standard screen, but the arm graphs, which no built-in layout has`() {
         val placed = LayoutMoment.values().flatMap { standard.guided.at(it).onScreen }.toSet()
         // The renderers draw what a file names; today's screen has none.
-        assertEquals(LayoutWidget.values().filterNot { it.repeats }.toSet(), placed)
+        assertEquals(LayoutWidget.values().filterNot { it.repeats }.toSet() - LayoutWidget.ARM_GRAPHS, placed)
     }
 
     @Test
