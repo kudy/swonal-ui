@@ -144,7 +144,9 @@ async function buildAndroidKioskSqliteBuffer(opts: { legacySchema?: boolean } = 
           updated_at_ms INTEGER NOT NULL,
           deleted_at_ms INTEGER,
           dirty_sync INTEGER NOT NULL DEFAULT 0,
-          week_start INTEGER
+          week_start INTEGER,
+          screen_prefs_json TEXT,
+          screen_prefs_updated_at_ms INTEGER
         );
       `);
       await client.$executeRawUnsafe(`
@@ -224,6 +226,7 @@ async function buildAndroidKioskSqliteBuffer(opts: { legacySchema?: boolean } = 
           target_weight_lb REAL,
           block_index INTEGER,
           step_index INTEGER,
+          side INTEGER,
           user_id TEXT,
           user_id_inferred INTEGER NOT NULL DEFAULT 0,
           deleted_at_ms INTEGER,
@@ -327,7 +330,7 @@ async function buildAndroidKioskSqliteBuffer(opts: { legacySchema?: boolean } = 
       );
     } else {
       await client.$executeRawUnsafe(
-        `INSERT INTO users (id, name, weight_unit, week_start, created_at, updated_at, updated_at_ms) VALUES (?, ?, 'LB', 2, ?, ?, ?)`,
+        `INSERT INTO users (id, name, weight_unit, week_start, screen_prefs_json, screen_prefs_updated_at_ms, created_at, updated_at, updated_at_ms) VALUES (?, ?, 'LB', 2, '{"v":1,"cards":{"coach":{"mode":"hidden"}}}', 4000, ?, ?, ?)`,
         ids.userId,
         'APK Lifter',
         nowIso,
@@ -391,7 +394,7 @@ async function buildAndroidKioskSqliteBuffer(opts: { legacySchema?: boolean } = 
         nowMs
       );
       await client.$executeRawUnsafe(
-        `INSERT INTO set_logs (id, session_id, exercise_id, set_number, mode, modifier_pct, weight_lb, reps_completed, volume_lb, timestamp, updated_at_ms, target_reps, target_weight_lb, block_index, step_index, user_id, user_id_inferred, assisted_reps, assisted_volume_lb) VALUES (?, ?, ?, 1, 'chains', 15, 100, 10, 1000, ?, ?, 10, 100, 0, 0, ?, 0, 2, 140)`,
+        `INSERT INTO set_logs (id, session_id, exercise_id, set_number, mode, modifier_pct, weight_lb, reps_completed, volume_lb, timestamp, updated_at_ms, target_reps, target_weight_lb, block_index, step_index, side, user_id, user_id_inferred, assisted_reps, assisted_volume_lb) VALUES (?, ?, ?, 1, 'chains', 15, 100, 10, 1000, ?, ?, 10, 100, 0, 0, 1, ?, 0, 2, 140)`,
         ids.setLogId,
         ids.sessionId,
         ids.exerciseId,
@@ -809,6 +812,9 @@ describe('Admin JSON & SQLite Restore Endpoints', () => {
     expect(body.restoredSetLogs).toBe(2);
     expect(body.restoredPersonalRecords).toBe(1);
     expect(body.restoredFriends).toBe(1);
+    const lifter = await prisma.user.findUniqueOrThrow({ where: { id: ids.userId } });
+    expect(JSON.parse(lifter.screenPrefsJson ?? 'null')).toEqual({ v: 1, cards: { coach: { mode: 'hidden' } } });
+    expect(lifter.screenPrefsUpdatedAtMs).toBe(4000);
 
     // Restore the same data through both SQLite layouts, including the linked workout clock.
     const where = { userId: ids.userId };
@@ -858,6 +864,7 @@ describe('Admin JSON & SQLite Restore Endpoints', () => {
     expect(explicitSet?.userId).toBe(ids.userId);
     expect(explicitSet?.assistedReps).toBe(2);
     expect(explicitSet?.assistedVolumeLb).toBe(140);
+    expect(explicitSet?.side).toBe(1);
 
     const inferredSet = await prisma.setLog.findUnique({ where: { id: ids.inferredSetLogId } });
     expect(inferredSet?.userId).toBeNull();

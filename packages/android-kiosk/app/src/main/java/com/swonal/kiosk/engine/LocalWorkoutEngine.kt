@@ -23,6 +23,7 @@ import com.swonal.kiosk.model.Exercise
 import com.swonal.kiosk.model.ExercisePref
 import com.swonal.kiosk.model.OverloadSuggestion
 import com.swonal.kiosk.model.PartnerRotation
+import com.swonal.kiosk.model.PerSide
 import com.swonal.kiosk.model.PersonalRecord
 import com.swonal.kiosk.model.QueuedWorkoutPayload
 import com.swonal.kiosk.model.SetLogResponse
@@ -485,6 +486,11 @@ class LocalWorkoutEngine(
     suspend fun getDemoPip(userId: String): Boolean = db.getDemoPip(userId)
     suspend fun setDemoPip(userId: String, enabled: Boolean): Boolean = db.setDemoPip(userId, enabled)
 
+    suspend fun getScreenPrefsJson(userId: String): String? = db.getScreenPrefsJson(userId)
+    suspend fun screenPrefsJsonByUser(): Map<String, String> = db.screenPrefsJsonByUser()
+    suspend fun updateScreenPrefsJson(userId: String, transform: (String?) -> String): String? =
+        db.updateScreenPrefsJson(userId, transform)
+
     /** Per-profile "Auto-Complete Set" timer in seconds (0 = Off, the default). Device-local setting. */
     suspend fun getAutoCompleteTimerSec(userId: String): Int {
         val raw = db.getSetting(SETTING_AUTO_COMPLETE_TIMER_PREFIX + userId)
@@ -719,6 +725,8 @@ class LocalWorkoutEngine(
         // Refuse (UnknownExerciseException -> HTTP 400) before it reaches the Tonal, like the server.
         db.requireKnownExercises(template.blocks, UnknownExerciseException.QUEUE_PREFIX)
         val uid = userIdOverride?.takeIf { it.isNotBlank() } ?: template.userId
+        // Never queue a workout for a removed lifter.
+        require(db.getUserById(uid) != null) { "User not found: $uid" }
         val payload = QueuedWorkoutPayload(
             userId = uid,
             templateId = template.id,
@@ -848,6 +856,8 @@ class LocalWorkoutEngine(
      *   here but the saved set and the rest timer. No lifter rotation, weight or rep reset: the
      *   repository decides what applies to the kiosk ([com.swonal.kiosk.net.SwonalRepository.logRemoteSet]).
      *   The rotation that is due is still returned, and only if the set was the active lifter's.
+     *   A set on Side 1 ([plan]'s side) rotates no one, local or remote: the lifter does Side 2 first
+     *   ([PerSide.keepsWorkInTurn]).
      * @param partnerWeightStillValid whether the set being logged is still the one shown (its
      *   exercise or routine step, session and load), passed to [daemonSetLifterWeight] to be checked
      *   with the Work-In partner's send: the lookup of that weight suspends, and an exercise or step
@@ -962,9 +972,14 @@ class LocalWorkoutEngine(
         val partnerStep = partnerNextStep?.takeIf { it.differsFrom(exerciseId, mode, modifierPct) }
         var rotation: PartnerRotation? = null
         val curState = getSessionState()
+        // Side 1 of a one-side move's set keeps the turn: the lifter does Side 2 before Work-In hands
+        // over, so each partner trains both sides (the rotation comes after Side 2).
+        val keepsTurn = PerSide.keepsWorkInTurn(outcome.setLog.side)
         if (remote) {
             // Due only after the active lifter's own set; another lifter's set rotates no one.
-            if (curState.partnerModeEnabled && curState.partnerUserIds.size >= 2 && effectiveUserId == curState.activeUserId) {
+            if (curState.partnerModeEnabled && curState.partnerUserIds.size >= 2 && effectiveUserId == curState.activeUserId &&
+                !keepsTurn
+            ) {
                 val nextUserId = curState.partnerUserIds[(curState.activePartnerIndex + 1) % curState.partnerUserIds.size]
                 rotation = PartnerRotation(
                     nextUserId,
@@ -978,23 +993,29 @@ class LocalWorkoutEngine(
             // lifter who logged, on the logged session. A lifter picked while the set saved (or
             // another session made active) stays, as on server-app.
             var keepCurrentReps = false
+            var keptTurn = false
             var rotatedTo: String? = null
             updateSessionState {
                 val workIn = partnerModeEnabled && partnerUserIds.size >= 2
                 keepCurrentReps = workIn || (state.partnerModeEnabled && activeUserId != effectiveUserId &&
                     fallbackFromUserId != effectiveUserId)
                 if (workIn && revision == pairRevision && activeUserId == effectiveUserId && activeSessionId == sessionId) {
-                    val nextIdx = (activePartnerIndex + 1) % partnerUserIds.size
-                    fallbackFromUserId = null
-                    rotatedTo = partnerUserIds[nextIdx]
-                    copy(activePartnerIndex = nextIdx, activeUserId = partnerUserIds[nextIdx])
+                    if (keepsTurn) {
+                        keptTurn = true
+                        this
+                    } else {
+                        val nextIdx = (activePartnerIndex + 1) % partnerUserIds.size
+                        fallbackFromUserId = null
+                        rotatedTo = partnerUserIds[nextIdx]
+                        copy(activePartnerIndex = nextIdx, activeUserId = partnerUserIds[nextIdx])
+                    }
                 } else this
             }
             val nextUserId = rotatedTo
             if (nextUserId == null) {
-                // Not Work-In: the set ends here. Work-In with another lifter picked meanwhile:
-                // nothing changes, their set and weight are theirs.
-                if (!keepCurrentReps) resetReps()
+                // Not Work-In, or Side 1 that keeps the lifter's turn: the set ends here. Work-In with
+                // another lifter picked meanwhile: nothing changes, their set and weight are theirs.
+                if (!keepCurrentReps || keptTurn) resetReps()
             } else {
                 // Ends the logged set right after the rotation, before anything suspends.
                 resetReps()
@@ -1222,7 +1243,7 @@ class LocalWorkoutEngine(
                 put("sessionId", completed.id)
                 put("routineName", completed.template?.name ?: "Free Lift")
                 put("totalVolumeLb", completed.totalVolume)
-                put("setsCount", completed.setLogs.size)
+                put("setsCount", PerSide.loggedSetCount(completed.setLogs))
             }
         )
         onSessionCompletedHook(completed, wasActive)
@@ -1285,7 +1306,11 @@ class LocalWorkoutEngine(
         exerciseId: String,
         limits: WeightLimits = WeightLimits.DEFAULT
     ): OverloadSuggestion {
-        val recentSets = db.getRecentSetLogsForExercise(userId, exerciseId, limit = 4)
+        // Both sides of a one-side set are one set, at its weaker side; a side whose other side is still to come
+        // gives the last weight but no bump yet. Same rule as server-app's overloadSuggestion.
+        val rows = db.getRecentSetLogsForExercise(userId, exerciseId, limit = PerSide.OVERLOAD_RECENT_ROWS)
+        val recentSets = PerSide.mergeSides(rows)
+        val finished = PerSide.latestSetFinished(rows)
         val pr = db.getPrForExercise(userId, exerciseId)
         val latest = recentSets.firstOrNull()
         val twoStrongSets = recentSets.size >= 2 &&
@@ -1293,7 +1318,7 @@ class LocalWorkoutEngine(
             recentSets[1].repsCompleted >= 8 &&
             recentSets[0].weightLb >= recentSets[1].weightLb
         val highRepLatest = latest != null && latest.repsCompleted >= 10
-        val strong = latest != null && (twoStrongSets || highRepLatest)
+        val strong = latest != null && finished && (twoStrongSets || highRepLatest)
         val atTop = latest != null && latest.weightLb >= limits.maxLb
         val ready = strong && !atTop
         val recommendedWeightLb = when {
@@ -1335,7 +1360,7 @@ class LocalWorkoutEngine(
         }
 
         val sb = StringBuilder()
-        sb.append("SessionId,Routine,StartedAt,Exercise,MuscleGroup,Set,Mode,Weight($unit),Reps,Volume($unit),Timestamp,AssistedReps,AssistedVolume($unit)\n")
+        sb.append("SessionId,Routine,StartedAt,Exercise,MuscleGroup,Set,Mode,Weight($unit),Reps,Volume($unit),Timestamp,AssistedReps,AssistedVolume($unit),Side\n")
         for (s in sessions) {
             val routine = s.template?.name ?: "Free Lift"
             for (log in s.setLogs) {
@@ -1354,7 +1379,8 @@ class LocalWorkoutEngine(
                         escapeCsv(log.timestamp),
                         SetVolume.assistedReps(log.assistedReps, log.repsCompleted)?.toString().orEmpty(),
                         SetVolume.countedAssistedVolumeLb(log.weightLb, log.repsCompleted, log.assistedReps, log.assistedVolumeLb)
-                            ?.let { Units.formatCompactWeight(it, unit, exact = true) }.orEmpty()
+                            ?.let { Units.formatCompactWeight(it, unit, exact = true) }.orEmpty(),
+                        log.side?.toString().orEmpty()
                     ).joinToString(",")
                 ).append('\n')
             }
@@ -1390,6 +1416,7 @@ class LocalWorkoutEngine(
                                     put("muscleGroup", l.exercise?.muscleGroup ?: "")
                                     put("accessory", l.exercise?.accessory ?: "HANDLES")
                                     put("setNumber", l.setNumber)
+                                    put("side", l.side)
                                     put("mode", l.mode)
                                     put("weight", Units.formatDisplayWeight(l.weightLb, unit))
                                     put("reps", l.repsCompleted)

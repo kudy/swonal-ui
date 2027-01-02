@@ -279,19 +279,26 @@ object Units {
         return pct
     }
 
-    fun convertVelocity(cmPerSec: Double, unit: String): Double {
-        return if (isKg(unit)) cmPerSec else cmPerSec / CM_PER_INCH
+    /**
+     * How fast a cable moves, in inches per second. An older daemon sends no speed: its `velocity` is a stand-in of
+     * about half of it, in tenths of an inch, so then this is an estimate (a little low at the peaks of recorded sets).
+     */
+    fun cableSpeedInS(cable: CableData, velocity: Double = cable.velocity): Double =
+        cable.speedInS ?: (abs(velocity) * 0.2)
+
+    fun convertVelocity(inPerSec: Double, unit: String): Double {
+        return if (isKg(unit)) inPerSec * CM_PER_INCH else inPerSec
     }
 
     fun velocityUnitLabel(unit: String): String = if (isKg(unit)) "cm/s" else "in/s"
 
-    fun formatVelocity(cmPerSec: Double, unit: String): String {
-        val converted = convertVelocity(cmPerSec, unit)
+    fun formatVelocity(inPerSec: Double, unit: String): String {
+        val converted = convertVelocity(inPerSec, unit)
         return String.format(Locale.US, "%.1f %s", converted, velocityUnitLabel(unit))
     }
 
-    fun formatVelocityValue(cmPerSec: Double, unit: String): String {
-        val converted = convertVelocity(cmPerSec, unit)
+    fun formatVelocityValue(inPerSec: Double, unit: String): String {
+        val converted = convertVelocity(inPerSec, unit)
         return String.format(Locale.US, "%.1f", converted)
     }
 
@@ -328,14 +335,55 @@ object Units {
 
     private fun validProgramLoad(pct: Double?) = pct == null || pct.isFinite() && pct in 1.0..100.0
 
-    fun flattenTemplateBlocks(blocks: List<WorkoutBlock>): List<RoutineStep> {
+    /**
+     * The rest after the first side of a per-side set: the short "Switch sides" pause, never longer
+     * than the set's own rest (0 = no timer). Same value in server-app's workoutHistory and the web's
+     * utils/perSide (packages/catalog/fixtures/per-side-steps.json checks all three).
+     */
+    const val SWITCH_SIDES_REST_SECONDS = 10
+
+    /** Whether each exercise (by id) is a one-side move, by its effective sides; unknown ids are not. */
+    fun oneSideLookup(exercises: List<Exercise>): (String) -> Boolean {
+        val oneSide = exercises.filter { it.sides == ExerciseFields.SIDES_ONE_SIDE }.mapTo(HashSet()) { it.id }
+        return { id -> id in oneSide }
+    }
+
+    /**
+     * Whether [item] is a program's prescription (its source set, load %, per-set targets or seconds say
+     * so; only a program writes those). A program writes each side of a one-side move as its own set
+     * (docs/PROGRAM_UPLOAD.md), so its sets run as written and never split by themselves.
+     */
+    fun isProgramPrescription(item: WorkoutBlockItem): Boolean =
+        item.sourceSet != null || item.programLoadPct != null || item.setTargets != null || item.targetSeconds != null
+
+    /** Whether [item]'s sets split into sides when it doesn't say: a [oneSideMove] outside a library program. */
+    fun perSideByDefault(item: WorkoutBlockItem, oneSideMove: Boolean): Boolean =
+        oneSideMove && !isProgramPrescription(item)
+
+    /** Whether [item] runs each set as two steps: its own [WorkoutBlockItem.perSide], else [perSideByDefault]. */
+    fun runsPerSide(item: WorkoutBlockItem, isOneSide: (String) -> Boolean): Boolean =
+        item.perSide ?: perSideByDefault(item, isOneSide(item.exerciseId))
+
+    /**
+     * A routine's steps in the order they run: STRAIGHT_SET (and WARMUP) blocks item by item, SUPERSET
+     * and CIRCUIT blocks round by round. Each set of a per-side item ([runsPerSide]) is two steps back
+     * to back, side 1 then side 2, with the same target (that set's own reps, seconds, mode, load % and
+     * note included); side 1 rests only [SWITCH_SIDES_REST_SECONDS] (or the set's rest, if shorter),
+     * side 2 the set's rest. Must match server-app's `flattenPlanSteps` and the web's
+     * `flattenTemplateBlocks` step for step: set logs store the step index, and history matches sets to
+     * the plan with it.
+     */
+    fun flattenTemplateBlocks(
+        blocks: List<WorkoutBlock>,
+        isOneSide: (String) -> Boolean = { false }
+    ): List<RoutineStep> {
         if (!validProgramTargets(blocks)) return emptyList()
         val result = mutableListOf<RoutineStep>()
         blocks.forEachIndexed { bIdx, block ->
             fun append(iIdx: Int, item: WorkoutBlockItem, s: Int) {
                 val target = item.setTargets?.takeIf { it.size == item.sets }?.get(s - 1)
                 val mode = target?.mode ?: item.mode
-                result += RoutineStep(
+                val step = RoutineStep(
                     blockIndex = bIdx, blockType = block.blockType, itemIndex = iIdx,
                     exerciseId = item.exerciseId, setNumber = s, totalSetsInItem = item.sets,
                     targetSeconds = target?.seconds ?: item.targetSeconds.takeIf { target?.reps == null },
@@ -348,6 +396,12 @@ object Units {
                     programLoadPct = target?.programLoadPct ?: item.programLoadPct,
                     note = target?.note ?: item.note
                 )
+                if (runsPerSide(item, isOneSide)) {
+                    result += step.copy(side = 1, restSeconds = minOf(step.restSeconds, SWITCH_SIDES_REST_SECONDS))
+                    result += step.copy(side = 2)
+                } else {
+                    result += step
+                }
             }
             if (block.blockType == "SUPERSET" || block.blockType == "CIRCUIT") {
                 for (s in 1..(block.items.maxOfOrNull { it.sets } ?: 0)) {
@@ -424,18 +478,24 @@ data class SymmetryMetrics(
     }
 }
 
+/**
+ * The velocities come from the cables' `velocity`, which is no real speed: they are for the drop, the fatigue alert and
+ * the gauge only. The speeds are the ones to show.
+ */
 data class VbtMetrics(
-    val currentVelocityCmSec: Double = 0.0,
-    val peakSetVelocityCmSec: Double = 0.0,
-    val firstRepPeakCmSec: Double = 0.0,
-    val lastRepPeakCmSec: Double = 0.0,
+    val currentVelocity: Double = 0.0,
+    val peakSetVelocity: Double = 0.0,
+    val firstRepPeak: Double = 0.0,
+    val lastRepPeak: Double = 0.0,
+    val currentSpeedInS: Double = 0.0,
+    val peakSetSpeedInS: Double = 0.0,
     val velocityDropPct: Double = 0.0,
     val fatigueAlert: Boolean = false,
     val symmetry: SymmetryMetrics = SymmetryMetrics()
 ) {
     val gaugeFillPercent: Float
-        get() = if (currentVelocityCmSec >= 0.5) {
-            min(100.0, (currentVelocityCmSec / max(peakSetVelocityCmSec, 60.0)) * 100.0).toFloat()
+        get() = if (currentVelocity >= 0.5) {
+            min(100.0, (currentVelocity / max(peakSetVelocity, 60.0)) * 100.0).toFloat()
         } else {
             min(100.0, velocityDropPct * 2.0).toFloat()
         }
@@ -455,6 +515,7 @@ class VbtTracker {
     private var prevSampleMs: Long = 0L
     private var smoothedVelocity = 0.0
     private var smoothedSignedBalance = 0.0
+    private var peakSetSpeed = 0.0
 
     fun update(frame: TelemetryFrame): VbtMetrics {
         val nowMs = System.currentTimeMillis()
@@ -492,6 +553,14 @@ class VbtTracker {
         }
         val avgVel = if (smoothedVelocity < 1.5) 0.0 else smoothedVelocity
 
+        val leftSpeed = Units.cableSpeedInS(frame.leftCable, leftVel)
+        val rightSpeed = Units.cableSpeedInS(frame.rightCable, rightVel)
+        val speed = if (leftSpeed > MOVING_IN_S && rightSpeed > MOVING_IN_S) {
+            (leftSpeed + rightSpeed) / 2.0
+        } else {
+            max(leftSpeed, rightSpeed)
+        }
+
         // Smooth symmetry balance to prevent jitter
         val rawSigned = frame.rightCable.position - frame.leftCable.position
         smoothedSignedBalance = 0.25 * rawSigned + 0.75 * smoothedSignedBalance
@@ -507,6 +576,7 @@ class VbtTracker {
             }
             if (rawVel > currentRepPeakVel) currentRepPeakVel = rawVel
             if (rawVel > peakSetVelocity) peakSetVelocity = rawVel
+            if (speed > peakSetSpeed) peakSetSpeed = speed
 
             if (frame.repCount > lastRepCount) {
                 val repPeak = max(currentRepPeakVel, rawVel)
@@ -526,10 +596,12 @@ class VbtTracker {
         lastWeightEnabled = frame.weightEnabled
         lastRepCount = frame.repCount
         return VbtMetrics(
-            currentVelocityCmSec = avgVel,
-            peakSetVelocityCmSec = peakSetVelocity,
-            firstRepPeakCmSec = firstRepPeakVel,
-            lastRepPeakCmSec = lastRepPeakVel,
+            currentVelocity = avgVel,
+            peakSetVelocity = peakSetVelocity,
+            firstRepPeak = firstRepPeakVel,
+            lastRepPeak = lastRepPeakVel,
+            currentSpeedInS = speed,
+            peakSetSpeedInS = peakSetSpeed,
             velocityDropPct = velocityDropPct,
             fatigueAlert = fatigueAlert,
             symmetry = SymmetryMetrics.from(frame, smoothedSignedBalance)
@@ -544,6 +616,12 @@ class VbtTracker {
         velocityDropPct = 0.0
         fatigueAlert = false
         smoothedVelocity = 0.0
+        peakSetSpeed = 0.0
+    }
+
+    private companion object {
+        /** A cable slower than this isn't part of the lift. */
+        const val MOVING_IN_S = 0.5
     }
 }
 

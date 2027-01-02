@@ -58,13 +58,17 @@ val SwonalJson = Json {
 
 @Serializable
 data class CableData(
+    /** Tenths of an inch. */
     val position: Double = 0.0,
+    /** No real speed: the daemon's stand-in that the cutoffs and rest zones are tuned on. Show [Units.cableSpeedInS]. */
     val velocity: Double = 0.0,
     /**
      * Not measured per cable: the board reports one applied weight, which each cable pulls in full. Since the daemon
      * fix this equals the frame's applied weight on both sides (weight off: 0); older daemons sent half of it.
      */
-    @SerialName("load_lb") val loadLb: Double = 0.0
+    @SerialName("load_lb") val loadLb: Double = 0.0,
+    /** How fast the cable really moves, out or in, in inches per second. Older daemons don't send it. */
+    @SerialName("speed_in_s") val speedInS: Double? = null
 )
 
 @Serializable
@@ -318,7 +322,13 @@ data class WorkoutBlockItem(
     /** Imported percentage of this lifter's working weight, independent of the curve modifier. */
     val programLoadPct: Double? = null,
     val setTargets: List<SetTarget>? = null,
-    val note: String? = null
+    val note: String? = null,
+    /**
+     * Run each set as two steps, Side 1 then Side 2 (same target, weight and mode). null = follow the
+     * exercise: on for a "one-side" move ([ExerciseFields.SIDES_ONE_SIDE]), off otherwise. false opts a
+     * one-side move out (one step per set); true opts any move in. See [Units.flattenTemplateBlocks].
+     */
+    val perSide: Boolean? = null
 )
 
 @Serializable
@@ -364,7 +374,9 @@ data class RoutineStep(
     val sourceSet: String? = null,
     /** Imported percentage of this lifter's working weight, independent of the curve modifier. */
     val programLoadPct: Double? = null,
-    val note: String? = null
+    val note: String? = null,
+    /** 1 or 2 on the two steps of a per-side set ([WorkoutBlockItem.perSide]); null on any other step. */
+    val side: Int? = null
 ) {
     // Reduced and timed steps still load personalized weights, but don't train the saved
     // rep-goal weight or use up this exercise's First Set Only allowance.
@@ -442,6 +454,8 @@ data class SetLog(
     val targetWeightLb: Double? = null,
     val blockIndex: Int? = null,
     val stepIndex: Int? = null,
+    /** Which side of a one-side move's set (1 or 2, see [SetPlan.side]); null for any other set or an older one. */
+    val side: Int? = null,
     val timestamp: String = "",
     val createdAt: String = "",
     val exercise: SetLogExerciseSummary? = null
@@ -497,6 +511,8 @@ data class SetLogResponse(
      * Work-In is on but this set made no rotation (another client's log of the same set rotated
      * first, another lifter's set, or a rotation the kiosk didn't apply): the partner's turn may
      * already be loaded, so the logging web client loads no next step. As `server-app` answers.
+     * Not for the active lifter's Side 1 set: that keeps their turn (Side 2 is theirs), see
+     * [com.swonal.kiosk.model.PerSide.keepsWorkInTurn].
      */
     val partnerTurnHeld: Boolean = false,
     /** The lifter's first counted set of this exercise (a "first", not a PR). Absent from older engines. */
@@ -864,6 +880,8 @@ sealed interface WsInboundMessage {
     data object TemplatesUpdated : WsInboundMessage
     data object ExercisesUpdated : WsInboundMessage
     data class DemoPipUpdated(val userId: String, val enabled: Boolean) : WsInboundMessage
+    /** A lifter's Workout Screen layout changed on the server; the value itself comes with the next sync pull. */
+    data class ScreenPrefsUpdated(val userId: String) : WsInboundMessage
     data class Unknown(val type: String) : WsInboundMessage
 }
 
@@ -943,6 +961,9 @@ object WsMessageParser {
                 "demo_pip_updated" -> WsInboundMessage.DemoPipUpdated(
                     userId = obj["userId"]?.jsonPrimitive?.content ?: "",
                     enabled = obj["enabled"]?.jsonPrimitive?.booleanOrNull ?: true
+                )
+                "screen_prefs_updated" -> WsInboundMessage.ScreenPrefsUpdated(
+                    userId = obj["userId"]?.jsonPrimitive?.content ?: ""
                 )
                 else -> WsInboundMessage.Unknown(type)
             }
