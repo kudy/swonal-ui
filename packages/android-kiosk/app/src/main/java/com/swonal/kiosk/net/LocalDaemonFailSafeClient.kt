@@ -531,7 +531,7 @@ class LocalDaemonFailSafeClient(
                         msg.command == "expect_accessory" || msg.command == HOLD_BUTTON_ENGAGE ||
                             msg.command == OFF_TONAL_STEP || msg.command == SET_EXERCISE -> Unit
                         msg.isLoadRefusal && refused != null ->
-                            runCatching { refused(ws, msg.command.orEmpty(), msg.code.orEmpty()) }
+                            runCatching { refused(ws, msg.command.orEmpty(), msg.reason ?: msg.code.orEmpty()) }
                         else -> _localErrors.tryEmit(msg.message)
                     }
                 }

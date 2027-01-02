@@ -515,9 +515,11 @@ def _requires_disengaged(data: dict) -> bool:
 
 
 def _load_refused_reply(command: str, exc: MotorLoadRefused) -> str:
-    return json.dumps(
-        {"type": "error", "code": exc.code, "command": command, "message": str(exc)}
-    )
+    reply = {"type": "error", "code": exc.code, "command": command, "message": str(exc)}
+    reason = getattr(exc, "reason", None)  # why, when the code's usual cause isn't it
+    if reason:
+        reply["reason"] = reason
+    return json.dumps(reply)
 
 
 def _engage_error_reply(command, exc):

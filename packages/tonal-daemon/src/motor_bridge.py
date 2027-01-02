@@ -544,7 +544,12 @@ def _clean_exercise_text(value: Optional[str]) -> Optional[str]:
 
 class RepPresetNotReset(ValueError):
     """A mode other than Standard was refused: the board may hold the short-range rep preset and
-    the normal one couldn't go out first. ValueError, so the apps show the message."""
+    the normal one couldn't go out first. ValueError, so the apps show the message. ``reason``:
+    sent with a step load's refusal when the weight isn't why (MODE_NOT_READY)."""
+
+    def __init__(self, message: str, reason: Optional[str] = None) -> None:
+        super().__init__(message)
+        self.reason = reason
 
 
 class MotorLoadRefused(ValueError):
@@ -2203,6 +2208,7 @@ class MotorBridge:
         # hold another mode's profile (set before such a write, cleared by a full Standard one).
         self._rep_short_possible = False
         self._board_mode_may_differ = False
+        self._offs_pending = 0  # disable_resistance() calls waiting for the lock or writing
         self._rep_resend_task: Optional[asyncio.Future] = None
         self.cable_zero_offsets = {"left": 0.0, "right": 0.0}
         self.last_calibrated_at: Optional[float] = None
@@ -3253,6 +3259,8 @@ class MotorBridge:
         # A new controller is a new link: the old one's profile writes and echoes say nothing of
         # it, and only its own echoes count from now on (see _ProfileEchoTracker).
         self._profile_echo.reset(owner=ctrl)
+        # Nor is its board's mode known until the bring-up's Standard profile is on it.
+        self._board_mode_may_differ = True
         return ctrl
 
     def _build_controller(self, port: str) -> Any:
@@ -4368,7 +4376,9 @@ class MotorBridge:
             except RepPresetNotReset as exc:
                 if require_disengaged:
                     # Coded, so the app owes the load and sends it again instead of dropping it.
-                    raise MotorLoadRefused("ENGAGED", str(exc)) from exc
+                    refused = MotorLoadRefused("ENGAGED", str(exc))
+                    refused.reason = exc.reason
+                    raise refused from exc
                 raise
 
     def _check_firmware_verified_for_load(self) -> None:
@@ -4875,6 +4885,16 @@ class MotorBridge:
         # the board may keep its last resistance until a disengage reaches it. If the link is
         # still down once we hold the lock, _disable_resistance_unlocked() raises.
         off_writes = self._off_write_gen
+        self._offs_pending += 1  # a mode change holding the lock stops early for it
+        try:
+            await self._disable_resistance_in_turn(report_off, hold_on, by_daemon, off_writes)
+        finally:
+            self._offs_pending -= 1
+
+    async def _disable_resistance_in_turn(
+        self, report_off: bool, hold_on: Optional[bool], by_daemon: bool, off_writes: int
+    ) -> None:
+        """disable_resistance() once no bypass is open: under the command lock."""
         async with self._cmd_lock_or_weight_off_bypass(
             None if report_off else self._failsafe_may_pass_bring_up
         ) as bypass:
@@ -6502,9 +6522,10 @@ class MotorBridge:
 
     async def _write_rep_preset_unlocked(
         self, ctrl: Any, send: Any, why: str, short_ok: Optional[bool] = None
-    ) -> None:
+    ) -> Optional[str]:
         """Send the wanted preset (caller holds _cmd_lock and found no block reason). Raises what
-        the write raises."""
+        the write raises. Returns None, or why the board can't be taken to hold it: a block
+        reason that came up during the write (a handle button, a lost link)."""
         profile, config = self._wanted_rep_preset(short_ok)
         payload = config.encode()
         label = self._rep_exercise_label()
@@ -6516,6 +6537,9 @@ class MotorBridge:
         # meanwhile or the write fails: the next declaration then sends again.
         self._rep_cfg_sent = None
         await _finish_even_if_cancelled(_invoke_controller(send, config))
+        reason = self._rep_detection_block_reason()
+        if reason is not None:
+            return reason  # still unknown: sent again later, and no other mode meanwhile
         self._rep_cfg_sent = (ctrl, payload, profile)
         self._rep_short_possible = profile == "short"
         logger.info(
@@ -6526,6 +6550,7 @@ class MotorBridge:
             {-1: "min", 1: "max"}.get(int(config.mov_start_at_min_or_max)),
             payload.hex(),
         )
+        return None
 
     async def _clear_short_rep_preset(self) -> None:
         """Before a profile of a mode other than Standard is written (caller holds _cmd_lock): a
@@ -6545,15 +6570,16 @@ class MotorBridge:
         reason = self._rep_detection_block_reason()
         if reason is None:
             try:
-                await self._write_rep_preset_unlocked(ctrl, send, " (mode change)", short_ok=False)
+                reason = await self._write_rep_preset_unlocked(
+                    ctrl, send, " (mode change)", short_ok=False
+                )
+                if reason is None and self._offs_pending:
+                    reason = "WEIGHT_OFF_WAITING"  # let it have the lock, no profile ahead of it
             except Exception as exc:  # noqa: BLE001 - refuse the mode, never escalate
                 logger.warning("Rep detection config before a mode change failed: %s", exc)
                 reason = "SEND_FAILED"
-        # The write awaited: the weight may have come on, or the link gone, meanwhile.
         if self.weight_enabled or self._hardware_reports_engaged():
             reason = "ENGAGED"
-        elif reason is None and (self._link_lost or self.state != "IDLE_WEIGHT_OFF"):
-            reason = "LINK_LOST" if self._link_lost else "STATE_" + str(self.state)
         if reason is None:
             return
         logger.info("Mode change refused: rep detection preset not reset (%s)", reason)
@@ -6561,7 +6587,9 @@ class MotorBridge:
             raise RepPresetNotReset(
                 "Turn the weight off to change the mode: rep counting has to be reset first"
             )
-        raise RepPresetNotReset("Mode not changed: rep counting could not be reset. Try again.")
+        raise RepPresetNotReset(
+            "Mode not changed: rep counting could not be reset. Try again.", "MODE_NOT_READY"
+        )
 
     async def _send_rep_detection_config(self, why: str = "", quiet: bool = False) -> dict:
         """One attempt to send the wanted preset; never waits for _cmd_lock (BUSY instead)."""
@@ -6624,13 +6652,15 @@ class MotorBridge:
             if profile != "short" and not self._rep_preset_may_be_set(ctrl):
                 return not_sent("NOT_NEEDED")
             try:
-                await self._write_rep_preset_unlocked(ctrl, send, why)
+                reason = await self._write_rep_preset_unlocked(ctrl, send, why)
             except Exception as exc:  # noqa: BLE001 - optional message: log, never escalate
                 logger.warning(
                     "Rep detection config (%s) for %s failed to send: %s", profile, label, exc
                 )
                 result["message"] = str(exc)
                 return not_sent("SEND_FAILED")
+            if reason is not None:
+                return not_sent(reason)
         result["sent"] = True
         return result
 

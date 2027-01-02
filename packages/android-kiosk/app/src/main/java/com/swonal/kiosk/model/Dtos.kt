@@ -844,6 +844,8 @@ const val REQUIRE_DISENGAGED = "require_disengaged"
 const val LOAD_REFUSED_ENGAGED = "ENGAGED"
 /** [WsInboundMessage.ServerError.code] of a load refused while the motor board link is down. */
 const val LOAD_REFUSED_LINK_LOST = "LINK_LOST"
+/** [WsInboundMessage.ServerError.reason] of an ENGAGED refusal whose cause isn't the weight: the daemon couldn't switch the mode. */
+const val LOAD_REFUSED_MODE_NOT_READY = "MODE_NOT_READY"
 
 sealed interface WsInboundMessage {
     data object Pong : WsInboundMessage
@@ -868,7 +870,8 @@ sealed interface WsInboundMessage {
         val message: String,
         val command: String? = null,
         val code: String? = null,
-        val origin: String? = null
+        val origin: String? = null,
+        val reason: String? = null
     ) : WsInboundMessage {
         /**
          * The daemon refused a set_weight or set_accessory sent with `require_disengaged`: the
@@ -937,7 +940,8 @@ object WsMessageParser {
                     message = obj["message"]?.jsonPrimitive?.content ?: "Unknown daemon error",
                     command = obj["command"]?.jsonPrimitive?.contentOrNull,
                     code = obj["code"]?.jsonPrimitive?.contentOrNull,
-                    origin = obj["origin"]?.jsonPrimitive?.contentOrNull
+                    origin = obj["origin"]?.jsonPrimitive?.contentOrNull,
+                    reason = obj["reason"]?.jsonPrimitive?.contentOrNull
                 )
                 "set_logged" -> {
                     val setLogEl = obj["setLog"] ?: return null

@@ -621,6 +621,8 @@ const val AUTO_STEP_WEIGHT_NOT_LOADED_MESSAGE =
 const val LOAD_REFUSED_WEIGHT_ON = "The weight was on, so this step isn't loaded yet. Turn the weight off to load it."
 /** As [LOAD_REFUSED_WEIGHT_ON], but the daemon's link to the motor board was down (LINK_LOST). */
 const val LOAD_REFUSED_MOTOR_LINK = "The motor is reconnecting, so this step isn't loaded yet. It loads once the motor is back."
+/** As [LOAD_REFUSED_WEIGHT_ON], with the weight off: the daemon couldn't switch the mode ([LOAD_REFUSED_MODE_NOT_READY]). */
+const val LOAD_REFUSED_MODE = "This step isn't loaded yet: the motor software couldn't switch the mode. It will try again."
 /** The lifter's own weight pick refused with LINK_LOST (through the server): nothing is owed for it. */
 const val LIFTER_WEIGHT_MOTOR_LINK = "The motor is reconnecting, so the weight didn't change."
 
@@ -3304,7 +3306,7 @@ class SwonalRepository(
                     val text = if (msg.code == LOAD_REFUSED_LINK_LOST) LIFTER_WEIGHT_MOTOR_LINK else msg.message
                     _effectsFlow.tryEmit(KioskEffect.ShowMessage(text))
                 } else if (msg.isLoadRefusal && via != null) {
-                    handleLoadRefusal(via, viaLocal = false, msg.command.orEmpty(), msg.code.orEmpty())
+                    handleLoadRefusal(via, viaLocal = false, msg.command.orEmpty(), msg.reason ?: msg.code.orEmpty())
                 } else {
                     _effectsFlow.tryEmit(KioskEffect.ShowMessage(msg.message))
                 }
@@ -8916,9 +8918,9 @@ class SwonalRepository(
     /**
      * The daemon refused a load this kiosk sent with require_disengaged on [via] ([viaLocal]: the
      * local link; else the server, which relays the daemon's replies to all of its clients):
-     * [command] set_accessory or set_weight, [code] ENGAGED (the weight was on when it ran) or
-     * LINK_LOST (its motor board link was down). The motor kept what it had. The reply names no
-     * request and none comes on success, so it counts only for this kiosk's last send of that
+     * [command] set_accessory or set_weight, [code] ENGAGED (the weight was on when it ran),
+     * LINK_LOST (its motor board link was down) or, in place of ENGAGED, MODE_NOT_READY. The motor
+     * kept what it had. The reply names no request and none comes on success, so it counts only for this kiosk's last send of that
      * command, and only if that went out flagged on [via] (a weight also only while it is still the
      * newest asked for): see [MotorAccessoryGate.noteRefused] and [oweRefusedWeight]. A refusal of an
      * earlier send is moot (the later one's own outcome settles what the motor has), and nothing is
@@ -8960,7 +8962,11 @@ class SwonalRepository(
     private fun loadRefusedMessage(code: String, now: Long): String? {
         if (_uiStateFlow.value.authRequired || (now - loadRefusedShownAtMs) in 0L..LOAD_REFUSED_MESSAGE_GAP_MS) return null
         loadRefusedShownAtMs = now
-        return if (code == LOAD_REFUSED_LINK_LOST) LOAD_REFUSED_MOTOR_LINK else LOAD_REFUSED_WEIGHT_ON
+        return when (code) {
+            LOAD_REFUSED_LINK_LOST -> LOAD_REFUSED_MOTOR_LINK
+            LOAD_REFUSED_MODE_NOT_READY -> LOAD_REFUSED_MODE
+            else -> LOAD_REFUSED_WEIGHT_ON
+        }
     }
 
     /**

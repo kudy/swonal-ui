@@ -1007,6 +1007,11 @@ async def test_confirmed_off_reconnect_resends_the_current_preset(monkeypatch):
     from test_daemon import _LINK_FAKES, LinkFakeController, make_test_config
 
     class RepLinkFake(LinkFakeController):
+        configured_profile = None
+
+        def configure_resistance(self, profile):  # the bring-up's Standard minimum
+            self.configured_profile = profile
+
         def configure_rep_detection(self, config):
             self.log.append((self.name, "rep_config:" + config.encode().hex()))
 
@@ -1020,6 +1025,7 @@ async def test_confirmed_off_reconnect_resends_the_current_preset(monkeypatch):
         await bridge.initialize()
         assert (await bridge.set_exercise(catalog_key="resisted-calf-raise"))["sent"] is True
         bridge._link_lost = True  # as the telemetry loop declares it
+        bridge._board_mode_may_differ = True  # a failed Eccentric write before a power cycle
         assert await bridge._try_reconnect() is True
         await bridge._rep_resend_task
         new_calls = [what for name, what in log if name == "new"]
@@ -1351,8 +1357,11 @@ async def test_weight_off_during_the_preset_write_waits_for_that_write_only(monk
     off = asyncio.ensure_future(bridge.disable_resistance())
     await asyncio.sleep(0.02)
     finish.set()
-    await asyncio.wait_for(asyncio.gather(change, off), 1.0)
-    assert fake.log == ["preset:short", "preset:normal", "profile:eccentric", "disable"]
+    with pytest.raises(ValueError, match="Mode not changed"):
+        await asyncio.wait_for(change, 1.0)
+    await asyncio.wait_for(off, 1.0)
+    assert fake.log == ["preset:short", "preset:normal", "disable"]  # no profile ahead of it
+    assert bridge.profile_mode == "standard"
     assert bridge.weight_enabled is False and bridge.state == "IDLE_WEIGHT_OFF"
 
 
@@ -1422,3 +1431,72 @@ def test_websocket_refused_mode_change_shows_its_message_and_weight_off_follows(
         finally:
             bridge._controller, bridge.mock_mode, bridge.state = saved
             bridge.weight_enabled = False
+
+
+@pytest.mark.parametrize("during", ["latch", "link"])
+async def test_a_preset_written_while_the_weight_came_on_is_not_taken_as_held(monkeypatch, during):
+    bridge, fake = _mode_bridge(monkeypatch)
+    await bridge.set_exercise(catalog_key="cable-shrug")
+
+    def happen():
+        if during == "latch":
+            fake.telemetry = SimpleNamespace(device_enabled=True)
+        else:
+            bridge._link_lost = True
+
+    fake.during_preset = happen
+    with pytest.raises(ValueError):
+        await bridge.set_target_weight(10.0, "eccentric", 20)
+    fake.during_preset = None
+    assert bridge.rep_detection_state()["sent_profile"] is None
+    if during == "link":
+        bridge._link_lost = False
+        fake.telemetry = SimpleNamespace(device_enabled=True)
+    # A second try with the weight still on is refused too.
+    with pytest.raises(ValueError, match="Turn the weight off"):
+        await bridge.set_target_weight(10.0, "eccentric", 20)
+    assert "profile:eccentric" not in fake.log
+    fake.telemetry = SimpleNamespace(device_enabled=False)
+    await bridge.set_target_weight(10.0, "eccentric", 20)
+    assert fake.log[-2:] == ["preset:normal", "profile:eccentric"]  # sent again, not UNCHANGED
+
+
+async def test_a_normal_preset_overtaken_by_the_weight_is_sent_again(monkeypatch):
+    bridge, fake = _mode_bridge(monkeypatch)
+    await bridge.set_exercise(catalog_key="cable-shrug")
+    fake.during_preset = lambda: setattr(fake, "telemetry", SimpleNamespace(device_enabled=True))
+    result = await bridge.set_exercise(catalog_key="bench-press")
+    assert result["sent"] is False and result["reason"] == "ENGAGED"
+    fake.during_preset = None
+    with pytest.raises(ValueError, match="Turn the weight off"):
+        await bridge.set_target_weight(10.0, "eccentric", 20)
+    fake.telemetry = SimpleNamespace(device_enabled=False)
+    await _resent(bridge)
+    assert fake.log == ["preset:short", "preset:normal", "preset:normal"]
+
+
+async def test_a_new_link_takes_no_short_preset_before_a_standard_profile(monkeypatch):
+    bridge, fake = _mode_bridge(monkeypatch)
+    new = ModeFake()
+    bridge._controller_factory = lambda _port: new
+    bridge._controller = bridge._make_controller("/dev/null")
+    assert (await bridge.set_exercise(catalog_key="cable-shrug"))["rep_profile"] == PROFILE_NORMAL
+    assert "preset:short" not in new.log
+    await bridge._send_minimum_profile_unlocked(new)  # as every bring-up does
+    assert (await bridge.set_exercise(catalog_key="cable-shrug"))["sent"] is True
+    assert new.log[-1] == "preset:short"
+
+
+async def test_only_a_refusal_that_is_not_the_weight_says_why(monkeypatch):
+    bridge, fake = _mode_bridge(monkeypatch)
+    await bridge.set_exercise(catalog_key="cable-shrug")
+    fake.fail = True
+    with pytest.raises(motor_bridge_mod.MotorLoadRefused) as failed:
+        await bridge.set_target_weight(10.0, "eccentric", 20, require_disengaged=True)
+    reply = json.loads(daemon_main._load_refused_reply("set_weight", failed.value))
+    assert reply["code"] == "ENGAGED" and reply["reason"] == "MODE_NOT_READY"
+    fake.fail = False
+    fake.during_preset = lambda: setattr(fake, "telemetry", SimpleNamespace(device_enabled=True))
+    with pytest.raises(motor_bridge_mod.MotorLoadRefused) as engaged:
+        await bridge.set_target_weight(10.0, "eccentric", 20, require_disengaged=True)
+    assert "reason" not in json.loads(daemon_main._load_refused_reply("set_weight", engaged.value))

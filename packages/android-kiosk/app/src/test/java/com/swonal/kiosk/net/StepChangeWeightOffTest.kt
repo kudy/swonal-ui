@@ -1904,6 +1904,20 @@ class StepChangeWeightOffTest {
     }
 
     @Test
+    fun `a step load refused for another reason than the weight doesn't say the weight was on`() = withRepo {
+        startRepo()
+        startRoutine()
+        // The daemon's ENGAGED with a reason: it couldn't switch the mode (the harness only takes the code).
+        refuseOnlyType.set("set_weight")
+        refuseLoads.set("""$LOAD_REFUSED_ENGAGED","reason":"MODE_NOT_READY""")
+        assertEquals(
+            listOf(LOAD_REFUSED_MODE),
+            messagesFrom(1) { repo.stepRoutine(1) }
+        )
+        awaitOwedWeight(30.0)
+    }
+
+    @Test
     fun `a step change refused while the motor board link is down loads once the link is back`() = withRepo {
         startRepo()
         startRoutine()
