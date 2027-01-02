@@ -1144,11 +1144,14 @@ class OffTonalStepTest {
         assertEquals("Dumbbell Curl", repo.uiStateFlow.value.activeExercise?.name)
         suspend fun logViaCard(weightLb: Double) {
             effects.clear()
+            val counted = repo.committedSetCountForTest()
             val logged = setsLogged().size
             repo.logCompletedSet()
             awaitTrue("prompt") { effects.any { it is KioskEffect.ConfirmReps } }
             repo.confirmRepCount(10, effects.filterIsInstance<KioskEffect.ConfirmReps>().last().promptId, weightLb = weightLb)
             awaitTrue("logged at $weightLb") { runBlocking { setsLogged().size } == logged + 1 }
+            // Counted after it is saved: a tap in between is taken for the same set's second tap.
+            awaitTrue("counted") { repo.committedSetCountForTest() == counted + 1 }
         }
         logViaCard(30.0)
         logViaCard(25.0)
