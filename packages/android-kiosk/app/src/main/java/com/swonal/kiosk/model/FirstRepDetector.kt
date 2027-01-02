@@ -21,7 +21,7 @@ import kotlin.math.min
  * - The cable stays at least [HOME] out all the way. A pull from the arm and back reads the same as
  *   putting the handle back, so such a rep is left to the board. The zero the board measures from is
  *   never short of the arm, so a reading of [HOME] is at least that far out.
- * - One exception, for a lifter seated close to the machine, whose start position is only 2 to 5 in
+ * - One exception, for a lifter seated close to the machine, whose start position is only 1.5 to 5 in
  *   out: a rep out and back from where the weight came on, if the cable was still there for
  *   [NEAR_START_MS] first, goes [NEAR_TRAVEL] from there, stays at least [NEAR] out all the way, ends
  *   within [SLOP] of it (before or after the slack was drawn in), and then stays there for
@@ -221,8 +221,8 @@ class FirstRepDetector {
         const val SLOP = 15.0
         const val MIN_RETURN = 0.75
         const val HOME = 60.0
-        /** Seated sets began at 1.85 in and came back to 2.2 in; a handle put back in the arm read up to 0.9 in. */
-        const val NEAR = 15.0
+        /** Seated sets began at 1.5 in and came back to 1.49 in; a handle put back in the arm read up to 0.9 in. */
+        const val NEAR = 12.0
         /** Longer than [MIN_TRAVEL]: a grip or seat adjusted there moves a handle a few inches, seated reps over 20 in. */
         const val NEAR_TRAVEL = 80.0
         /** How much of the slack drawn in counts for where a rep may end: 0.4 to 0.75 in was seen. */

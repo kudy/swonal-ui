@@ -61,7 +61,7 @@ class FirstRepDetectorTest {
 
     @Test
     fun `recorded sets whose handles come back to the arm are left to the board`() {
-        for (name in listOf("from_arm_standard", "from_arm_offset_zero", "from_arm_one_side")) {
+        for (name in listOf("from_arm_offset_zero", "from_arm_one_side")) {
             assertNull(seenAt(name, boardBlind = true), name)
         }
     }
@@ -86,13 +86,21 @@ class FirstRepDetectorTest {
     }
 
     @Test
+    fun `recorded seated sets begun 1_5 in out`() {
+        // One rep, which the board never counts
+        assertEquals(5_007, seenAt("seated_one_rep_close"))
+        assertEarly("seated_three_reps_close", 4_231)
+        assertEarly("from_arm_standard", 3_760)
+    }
+
+    @Test
     fun `a recorded set stepped back from the machine with the weight on counts its first rep, not the step`() {
         assertEarly("stepped_back_from_machine", 5_983)
     }
 
     @Test
     fun `recorded moves that are no rep`() {
-        for (name in listOf("pull_to_start_and_hold", "handles_put_back", "handles_put_back_seated", "slack_only", "slack_then_pull_in")) {
+        for (name in listOf("pull_to_start_and_hold", "handles_put_back", "handles_put_back_seated", "handles_put_away", "handles_put_away_slowly", "slack_only", "slack_then_pull_in")) {
             assertNull(seenAt(name, boardBlind = true), name)
         }
     }
@@ -218,7 +226,8 @@ class FirstRepDetectorTest {
     fun `near the arm the start must be held, clear of the arm, and pulled out from`() {
         assertEquals(0, Path(40.0).to(260.0).to(40.0).hold(2_000).reps)
         assertEquals(1, Path(40.0).hold(400).to(260.0).to(40.0).hold(2_000).reps)
-        assertEquals(0, Path(12.0).hold(1_500).to(260.0).to(12.0).hold(2_000).reps)
+        assertEquals(0, Path(9.0).hold(1_500).to(260.0).to(9.0).hold(2_000).reps)
+        assertEquals(1, Path(15.0).hold(1_500).to(260.0).to(15.0).hold(2_000).reps)
         assertEquals(1, Path(20.0).hold(1_500).to(260.0).to(20.0).hold(2_000).reps)
         assertEquals(0, Path(20.0).hold(1_500).to(260.0).to(20.0).to(0.0).hold(2_000).reps)
         // Handles let in from a start farther out and back
