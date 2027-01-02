@@ -790,7 +790,7 @@ class LocalDaemonFailSafeClient(
     }
 
     /**
-     * Tells the daemon which exercise the kiosk shows. Only its opt-in `rep_detection_config` uses it: calf raises and
+     * Tells the daemon which exercise the kiosk shows. Only its rep-counting presets use it: calf raises and
      * shrugs move the cable too little for the motor board to count, unless it is told to expect a short range. It
      * never changes the weight or turns it on. Sent when it changes, and once on every new socket after its first
      * pong or frame. Fire and forget: nothing waits for the reply, and a daemon without the command ignores it.

@@ -24,5 +24,5 @@ Because `tonal-daemon` executes from `packages/tonal-daemon` (`python3 -m src.ma
   the newest telemetry sample reporting the board's enable latch off, and only with every field in
   a sanity range (`RepDetectionConfig.check_ranges()`). `send_raw(0x0014, ...)` gets the same
   checks, and the payload must be 42 bytes that decode and re-encode to exactly the same bytes.
-  Not yet seen on the wire from this library: the daemon keeps it off unless
-  `daemon.rep_detection_config` is set.
+  Not yet seen on the wire from this library. The daemon sends it unless
+  `daemon.rep_detection_config` is false.
