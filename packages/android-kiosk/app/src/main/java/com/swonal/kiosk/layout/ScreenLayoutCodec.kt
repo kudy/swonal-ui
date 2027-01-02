@@ -383,7 +383,7 @@ object ScreenLayoutCodec {
                 }
             }
             val rule = if (obj == null || isAbsent(obj["when"])) emptySet() else rule(obj.getValue("when"), widget, area, where)
-            if (obj == null || isAbsent(obj["version"])) return LayoutItem.Widget(widget, whenAll = rule, of = of, label = label)
+            if (obj == null || isAbsent(obj["version"])) return LayoutItem.Widget(widget, whenAny = rule, of = of, label = label)
             val asked = obj["version"].text() ?: return problem("$where: the version of `$id` must be its name, in quotes.", null)
             val version = widget.version(asked) ?: run {
                 // A version that fits where this one was asked for. With none, the problem that follows says where it fits.

@@ -41,7 +41,7 @@ class WhenRulesTest {
         r.at(0, ArmsAsk.RIGHT)
         assertFalse(r.at(1_000, ArmsAsk.RIGHT))
         assertTrue(r.at(1_100, ArmsAsk.RIGHT, exercise = "press"))
-        r.at(2_200, ArmsAsk.RIGHT, exercise = "press")
+        assertFalse(r.at(2_200, ArmsAsk.RIGHT, exercise = "press"))
         r.restartWait()
         assertTrue(r.at(2_300, ArmsAsk.RIGHT, exercise = "press"))
         assertFalse(r.at(2_400, ArmsAsk.NOTHING))
