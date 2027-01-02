@@ -15,15 +15,15 @@ package com.swonal.kiosk.model
  * - The set count follows the board's count while it is above zero, and is kept when the board
  *   drops back to 0 (weight off), until the set is logged or a new set starts.
  * - A later engagement that counts reps again replaces it: the latest engagement wins. Counts are
- *   not added up across a re-grip, and the highest count is not kept, so a second set done without
- *   logging the first is logged as itself, never as the sum or the larger of the two.
- * - Except a set paused before its target: on a routine step with the held count still below the
- *   step's target ([onFrame]'s `continueBelow`), an engagement at the same load as the one released
- *   (weight, mode, modifier) goes on counting from the held count, its correction kept (the lifter
- *   turned the weight off to reset their stance). Not in Free Lift (no target), not once the target
- *   is reached, not at another load (the reps would be logged at a load they weren't lifted at), not
- *   for a count that was logged while its set went on ([noteLogged]), and not when the board
- *   restarted its count without the weight going off.
+ *   not added up across a re-grip, and the highest count is not kept.
+ * - Except a paused set: in Free Lift until it is logged, on a routine step while the held count is
+ *   below the step's target ([onFrame]'s `continueBelow`), an engagement at the same load as the one
+ *   released (weight, mode, modifier) goes on counting from the held count, its correction kept (the
+ *   lifter turned the weight off to reset their stance). Not at another load (the reps would be logged
+ *   at a load they weren't lifted at), not for a count that was logged while its set went on
+ *   ([noteLogged]), and not when the board restarted its count without the weight going off.
+ * - A held count replaced because the load differs, and never logged, is reported ([replaced]) so the
+ *   caller can save it as its own set.
  * - [reset] (a set was logged, reps were reset, a workout started or ended) and a change of [setKey]
  *   (user, routine step or exercise changed, see [setKeyOf]) start a new set at 0. Whatever the board still shows at that moment (a set
  *   logged with the weight still on) belongs to the previous set: it becomes a baseline that is
@@ -110,6 +110,16 @@ class SetRepTracker {
     val heldFromEarlierEngagement: Boolean
         get() = heldAcrossRelease
 
+    /**
+     * A held count the last frame's rep replaced because the load differs: its [reps] (correction
+     * included) and the [countId] and [generation] they were held under.
+     */
+    data class Replaced(val reps: Int, val countId: Long, val generation: Long)
+
+    /** Set by the [onFrame] whose rep replaced a never-logged held count at another load; null after any other frame. */
+    var replaced: Replaced? = null
+        private set
+
     /** A tap was accepted for the current set (cleared with the correction). */
     private var tapped = false
     /**
@@ -153,8 +163,9 @@ class SetRepTracker {
      * @param weightOn the frame's weight state: a frame with the weight off ends the engagement, so
      *   the next one's first counted rep replaces what the set held, or continues it (below).
      *   Defaults to on (no release).
-     * @param continueBelow the routine step's target: a set released with fewer reps held goes on from
-     *   them at the next engagement. Null (Free Lift, or a step whose set is already logged): never.
+     * @param continueBelow a set released with fewer reps held goes on from them at the next
+     *   engagement: the routine step's target, or `Int.MAX_VALUE` in Free Lift (until logged). Null
+     *   (off the Tonal, or a step whose set is already logged): never.
      * @param targetLb the frame's target weight, with its [mode] and [modifierPct]: a set only
      *   continues at the load it was released at.
      * @return the current set's reps after this frame.
@@ -169,6 +180,7 @@ class SetRepTracker {
         modifierPct: Int = 0
     ): Int {
         val reps = boardReps.coerceAtLeast(0)
+        replaced = null
         onSetKey(setKey)
         if (reps < baseline) baseline = 0 // the board restarted its count
         lastBoardReps = reps
@@ -179,11 +191,14 @@ class SetRepTracker {
         if (counted > 0) {
             // A board that keeps its count at weight off may start the next one without a 0 between them
             if (lastCounted <= 0 || (heldAcrossRelease && weightOn && counted < lastCounted)) {
+                val sameLoad = targetLb == releasedLb && mode == releasedMode && modifierPct == releasedModifierPct
                 val continues = heldAcrossRelease && !loggedInPart &&
-                    continueBelow != null && setReps > 0 && setReps < continueBelow &&
-                    targetLb == releasedLb && mode == releasedMode && modifierPct == releasedModifierPct
+                    continueBelow != null && setReps > 0 && setReps < continueBelow && sameLoad
+                if (heldAcrossRelease && !loggedInPart && setReps > 0 && !sameLoad) {
+                    replaced = Replaced(setReps, countId, generation)
+                }
                 if (continues) {
-                    // A set paused before its target: count on from what it held, correction included.
+                    // A paused set: count on from what it held, correction included.
                     carriedReps = countedReps
                     pausedReps = setReps
                 } else {

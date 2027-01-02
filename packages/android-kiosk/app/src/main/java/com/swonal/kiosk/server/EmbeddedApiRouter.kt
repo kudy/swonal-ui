@@ -39,6 +39,7 @@ import com.swonal.kiosk.model.SetPlan
 import com.swonal.kiosk.model.SwonalJson
 import com.swonal.kiosk.model.Units
 import com.swonal.kiosk.model.WorkoutBlock
+import com.swonal.kiosk.model.WorkoutLayoutCodec
 import com.swonal.kiosk.model.WorkoutSession
 import com.swonal.kiosk.model.WorkoutTemplate
 import com.swonal.kiosk.net.REMOTE_FINISH_WEIGHT_ON
@@ -534,6 +535,17 @@ class EmbeddedApiRouter(
 
     private val WEEK_START_ERROR = "weekStart must be a whole number 1-7"
 
+    private val SCREEN_PREFS_ERROR =
+        "screenPrefs must be a JSON object with a whole-number v and an object cards, at most ${WorkoutLayoutCodec.MAX_CHARS} characters"
+
+    /**
+     * `{"screenPrefs":…}` with the stored value, or null when the lifter never set one (the Companion
+     * shows today's screen); a reset is stored, as `{"v":1,"cards":{}}`.
+     */
+    private fun screenPrefsBody(stored: String?): String = SwonalJson.encodeToString(buildJsonObject {
+        put("screenPrefs", WorkoutLayoutCodec.wireObjectOrNull(stored) ?: JsonNull)
+    })
+
     private sealed class WeekStartField {
         /** [day] is null when the field is left out or null. */
         class Value(val day: Int?) : WeekStartField()
@@ -582,6 +594,23 @@ class EmbeddedApiRouter(
             return jsonOk(SwonalJson.encodeToString(created), Status.CREATED)
         }
         val uid = segs.getOrNull(2) ?: return server.jsonError(Status.NOT_FOUND, "Missing user id")
+        if (segs.size == 4 && segs[3] == "screen-prefs") {
+            // As GET/PATCH /api/users/:id/screen-prefs on the server: the value is passed through as it is (cards and
+            // modes this version doesn't know too), and the screen applies it once the weight is off.
+            if (repo.localDb.getUserById(uid) == null) return server.jsonError(Status.NOT_FOUND, "User not found")
+            return when (m) {
+                Method.GET -> jsonOk(screenPrefsBody(engine.getScreenPrefsJson(uid)))
+                Method.PATCH -> {
+                    val value = WorkoutLayoutCodec.normalizeWire(parseJsonBody(session)["screenPrefs"], WorkoutLayoutCodec.MAX_CHARS)
+                        ?: return server.jsonError(Status.BAD_REQUEST, SCREEN_PREFS_ERROR)
+                    if (!repo.setScreenPrefsFromApi(uid, value)) {
+                        return server.jsonError(Status.INTERNAL_ERROR, "Workout Screen settings not saved")
+                    }
+                    jsonOk(screenPrefsBody(engine.getScreenPrefsJson(uid)))
+                }
+                else -> server.jsonError(Status.METHOD_NOT_ALLOWED, "Method not allowed")
+            }
+        }
         if (segs.size == 4 && segs[3] == "demo-pip") {
             return if (m == Method.GET) {
                 jsonOk("""{"enabled":${engine.getDemoPip(uid)}}""")
@@ -1012,7 +1041,9 @@ class EmbeddedApiRouter(
             targetReps = (b["targetReps"] as? JsonPrimitive)?.intOrNull,
             targetWeightLb = (b["targetWeightLb"] as? JsonPrimitive)?.doubleOrNull,
             blockIndex = (b["blockIndex"] as? JsonPrimitive)?.intOrNull,
-            stepIndex = (b["stepIndex"] as? JsonPrimitive)?.intOrNull
+            stepIndex = (b["stepIndex"] as? JsonPrimitive)?.intOrNull,
+            // Which side of a one-side move's set (1 or 2); anything else, or none (an older client) = not recorded.
+            side = (b["side"] as? JsonPrimitive)?.takeIf { !it.isString }?.doubleOrNull?.takeIf { it == 1.0 || it == 2.0 }?.toInt()
         ).sanitized()
         // The step this set is followed by, when the Companion runs a routine (server-app's NextStepSchema): a
         // Work-In partner's weight is for it. Missing or malformed = none, as from an older client.
@@ -1033,7 +1064,8 @@ class EmbeddedApiRouter(
         // Auto-Complete cancelled). A due Work-In rotation then switches the lifter like a profile
         // tap, and the partner's weight is sent, or owed until the weight is off (see logRemoteSet).
         val res = repo.logRemoteSet(
-            sessionId, exerciseId, b["userId"]?.jsonPrimitive?.contentOrNull, setNumber, partnerNextStep, autoStep, autoPausedReps
+            sessionId, exerciseId, b["userId"]?.jsonPrimitive?.contentOrNull, setNumber, partnerNextStep, autoStep, autoPausedReps,
+            side = plan.side
         ) { lifterId ->
             val logged = engine.logSet(
                 sessionId = sessionId,

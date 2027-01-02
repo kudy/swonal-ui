@@ -5,9 +5,12 @@
  * - alternating: one side, then the other, rep by rep, in one set. The rep target counts both sides
  *   (Tonal's own convention, and the rep counter counts every rep): an even target also shows the per-side
  *   half, "Target 12 reps (6 per side)"; an odd one says "Target 13 reps total".
- * - one-side: all reps on one side. swonal runs one step per set, so a step is ONE side: the board count is
- *   compared to the target and logged once. The line says so, "Target 10 reps · one side", so nobody does
- *   10 left + 10 right in one step (the count would reach 10 halfway and 20 reps would be logged against 10).
+ * - one-side: all reps on one side. A routine runs each set of a one-side move as two per-side steps
+ *   (Side 1, then Side 2, utils/perSide), whose set line names the side: "Set 1 of 2 • Side 1 of 2 • Target
+ *   10 reps" (perSide.routineSetLine). An item with `perSide: false` runs one step per set, which is ONE
+ *   side: the board count is compared to the target and logged once. That line says so, "Target 10 reps ·
+ *   one side", so nobody does 10 left + 10 right in one step (the count would reach 10 halfway and 20 reps
+ *   would be logged against 10).
  * - together: nothing extra.
  *
  * The Up Next card puts the sides word in its heading ("Up Next · One side") rather than after the reps, as
@@ -42,6 +45,15 @@ export function sidesRepsSuffix(targetReps: number, sides: Sides | null): string
   if (sides === 'alternating') return targetReps % 2 === 0 ? ` (${targetReps / 2} per side)` : ' total';
   if (sides === 'one-side') return ' · one side';
   return '';
+}
+
+/** "Left side" / "Right side" for a step from a left or right library program row; else null. */
+export function programSideTag(
+  step: { side?: number | null; programSide?: string | null } | null | undefined
+): string | null {
+  // A step split into sides says which of the two it is instead.
+  if (!step || step.side) return null;
+  return step.programSide === 'left' ? 'Left side' : step.programSide === 'right' ? 'Right side' : null;
 }
 
 /** The Up Next card's heading: "Up Next", plus the sides word for an alternating or one-side move. */

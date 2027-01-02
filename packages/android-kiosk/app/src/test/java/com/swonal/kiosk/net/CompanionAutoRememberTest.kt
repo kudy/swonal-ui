@@ -127,7 +127,7 @@ class CompanionAutoRememberTest {
     ): Int {
         val mediaDir = Files.createTempDirectory("swonal-companion-auto-media-").toFile()
         val server = EmbeddedSwonalServer(
-            repo = repo, port = 0, mediaDir = mediaDir, webAssetOpener = { null }, mediaAssetOpener = { null }
+            repo = repo, hostname = "127.0.0.1", port = 0, mediaDir = mediaDir, webAssetOpener = { null }, mediaAssetOpener = { null }
         )
         server.startServer()
         try {
@@ -250,6 +250,44 @@ class CompanionAutoRememberTest {
         // Set 2's lift was seen: it is their Free Lift weight on the row now
         assertEquals(12, savedPref("u-alex", ROW, ExercisePref.SCOPE_FREE_LIFT)?.lastReps)
         assertNull(savedPref("u-alex", ROW, ExercisePref.routineScope(10)))
+    }
+
+    @Test
+    fun `a Companion's one-side AUTO set adjusts once, after Side 2, by the weaker side`() {
+        for (first in listOf(false, true)) {
+            autoAdjust(true)
+            firstSetOnly(first)
+            val sessionId = companionRowLifted(reps = 8)
+            val auto = """{"targetReps":10,"mode":"standard","modifierPct":0}"""
+            fun row() = savedPref("u-alex", ROW, ExercisePref.routineScope(10))
+            assertEquals(201, postSet(sessionId, reps = 8, autoStep = auto, assisted = ""","side":1"""))
+            settleSaves()
+            assertEquals(50.0, row()?.weightLb, "Side 1 alone adjusts nothing (First Set Only $first)")
+            frame(on = true)
+            frame(on = true, reps = 12)
+            frame(on = false)
+            assertEquals(201, postSet(sessionId, reps = 12, autoStep = auto, assisted = ""","side":2"""))
+            settleSaves()
+            // Side 1 was 2 short: down 10 %, though Side 2 beat the goal by 2
+            assertEquals(45.0, row()?.weightLb, "First Set Only $first")
+        }
+    }
+
+    @Test
+    fun `a Companion's pause on one side never raises the AUTO weight of a one-side set`() {
+        autoAdjust(true)
+        val plain = """{"targetReps":10,"mode":"standard","modifierPct":0}"""
+        val paused = """{"targetReps":10,"mode":"standard","modifierPct":0,"pausedReps":8}"""
+        for ((side1, side2) in listOf(paused to plain, plain to paused)) {
+            val sessionId = companionRowLifted(reps = 12)
+            assertEquals(201, postSet(sessionId, reps = 12, autoStep = side1, assisted = ""","side":1"""))
+            frame(on = true)
+            frame(on = true, reps = 12)
+            frame(on = false)
+            assertEquals(201, postSet(sessionId, reps = 12, autoStep = side2, assisted = ""","side":2"""))
+            settleSaves()
+            assertEquals(50.0, savedPref("u-alex", ROW, ExercisePref.routineScope(10))?.weightLb)
+        }
     }
 
     @Test

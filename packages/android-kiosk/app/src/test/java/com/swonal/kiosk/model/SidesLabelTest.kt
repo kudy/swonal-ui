@@ -69,6 +69,8 @@ class SidesLabelTest {
     @Test
     fun `the Up next heading carries the sides word, so a cut-off meta line can't hide it`() {
         assertEquals("UP NEXT · ONE SIDE", SidesLabel.upNextLabel(ExerciseFields.SIDES_ONE_SIDE))
+        // A per-side step names its side in the heading, not at the end of the line that gets cut off.
+        assertEquals("UP NEXT · SIDE 2", SidesLabel.upNextLabel(ExerciseFields.SIDES_ONE_SIDE, 2))
         assertEquals("UP NEXT · ALTERNATING", SidesLabel.upNextLabel(ExerciseFields.SIDES_ALTERNATING))
         assertEquals("UP NEXT", SidesLabel.upNextLabel(ExerciseFields.SIDES_TOGETHER))
         assertEquals("UP NEXT", SidesLabel.upNextLabel(null))
@@ -92,6 +94,16 @@ class SidesLabelTest {
     }
 
     @Test
+    fun `a per-side step names its side instead of the one-side suffix`() {
+        val side1 = step(setNumber = 1, totalSets = 2, targetReps = 10).copy(side = 1)
+        val side2 = side1.copy(side = 2)
+        assertEquals("Set 1 of 2 • Side 1 of 2 • Target 10 reps", SidesLabel.setLine(side1, ExerciseFields.SIDES_ONE_SIDE))
+        assertEquals("Set 1 of 2 • Side 2 of 2 • Target 10 reps", SidesLabel.setLine(side2, ExerciseFields.SIDES_ONE_SIDE))
+        // A one-side move run one step per set (perSide: false) keeps "· one side".
+        assertEquals("Set 1 of 2 • Target 10 reps · one side", SidesLabel.setLine(side1.copy(side = null), ExerciseFields.SIDES_ONE_SIDE))
+    }
+
+    @Test
     fun `a zero target gets no per-side text`() {
         assertEquals("", SidesLabel.repsSuffix(0, ExerciseFields.SIDES_ALTERNATING))
         assertEquals("", SidesLabel.repsSuffix(0, ExerciseFields.SIDES_ONE_SIDE))
@@ -105,5 +117,21 @@ class SidesLabelTest {
         // A value this version doesn't know falls back like a missing one.
         assertEquals(ExerciseFields.SIDES_ONE_SIDE, SidesLabel.sidesOf(exercise("sideways", true)))
         assertNull(SidesLabel.sidesOf(null))
+    }
+
+    @Test
+    fun aProgramStepNamesItsRowSide() {
+        val step = RoutineStep(
+            blockIndex = 0, blockType = "STRAIGHT_SET", itemIndex = 0, exerciseId = "x", setNumber = 1,
+            totalSetsInItem = 2, targetReps = 10, targetWeightLb = 20.0, mode = "standard", modifierPct = 0,
+            restSeconds = 60, programSide = "left"
+        )
+        assertEquals("LEFT SIDE", SidesLabel.programTag(step.programSide))
+        assertEquals(null, SidesLabel.programTag(null))
+        assertEquals("Set 1 of 2 • Left side • Target 10 reps", SidesLabel.setLine(step, ExerciseFields.SIDES_ONE_SIDE))
+        assertEquals("UP NEXT · RIGHT SIDE", SidesLabel.upNextLabel(ExerciseFields.SIDES_ONE_SIDE, null, "right"))
+        assertEquals("Next · right side: Row", SidesLabel.compactUpNextTitle("Row", ExerciseFields.SIDES_ONE_SIDE, null, "right"))
+        // A step split into sides says which of the two it is.
+        assertEquals("UP NEXT · SIDE 2", SidesLabel.upNextLabel(null, 2, "left"))
     }
 }

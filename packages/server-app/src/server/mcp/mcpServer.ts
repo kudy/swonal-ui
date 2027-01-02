@@ -38,6 +38,7 @@ import {
 } from './exerciseTools';
 import {
   LIST_EXERCISES_DESCRIPTION,
+  PER_SIDE_DESCRIPTION,
   SIDES_FILTER_DESCRIPTION,
   SIDES_TOOL_NOTE,
   TARGET_REPS_DESCRIPTION,
@@ -47,6 +48,7 @@ import { invalidateRuntimeSettingsCache } from '../services/runtimeSettings';
 import { configuredApiToken } from '../services/authService';
 import { assertExercisesExist } from '../services/exerciseValidation';
 import { LIVE_SESSION, LIVE_SET, liveRecords } from '../services/historyEdits';
+import { LIVE_OWNER } from '../services/lifterRows';
 import {
   ITEM_ACCESSORY_DESCRIPTION,
   MODE_FIELD_DESCRIPTION,
@@ -99,6 +101,10 @@ export const WorkoutItemSchema = z.object({
     .describe(ITEM_ACCESSORY_DESCRIPTION),
   // Kiosk "AUTO" starting weight (Auto-Adjust Weights); kept so web edits don't turn AUTO steps into fixed weights.
   autoWeight: z.boolean().optional().catch(undefined),
+  // Per-side steps: null/absent = follow the exercise's sides (one-side moves run both sides).
+  perSide: z.boolean().nullish().catch(undefined).describe(PER_SIDE_DESCRIPTION),
+  // A library program row's side, shown while lifting; kept so web edits don't drop it. Never splits sets.
+  programSide: z.enum(['left', 'right']).nullish().catch(undefined),
 }).refine(item => !item.setTargets || item.setTargets.length === item.sets, 'Provide exactly one target per set.')
   .refine(item => item.autoWeight || (item.programLoadPct == null && !item.setTargets?.some(t => t.programLoadPct != null)),
     'Program load percentages require AUTO weight.');
@@ -265,11 +271,11 @@ export async function getUserProfileAndPrs(userId: string) {
 export async function getUserWorkouts(userId: string) {
   // Archived routines are left out (list_workout_templates with archived "only" lists them).
   const templates = await prisma.workoutTemplate.findMany({
-    where: { userId, deletedAt: null, archivedAt: null },
+    where: { userId, deletedAt: null, archivedAt: null, ...LIVE_OWNER },
     orderBy: { createdAt: 'desc' },
   });
   const archivedTemplateCount = await prisma.workoutTemplate.count({
-    where: { userId, deletedAt: null, archivedAt: { not: null } },
+    where: { userId, deletedAt: null, archivedAt: { not: null }, ...LIVE_OWNER },
   });
   const sessions = await prisma.workoutSession.findMany({
     where: { userId, ...LIVE_SESSION },
@@ -377,7 +383,7 @@ export async function createCustomWorkoutTemplate(params: {
   blocks: WorkoutBlockInput[];
   scheduleDays?: number[];
 }) {
-  const user = await prisma.user.findUnique({ where: { id: params.userId } });
+  const user = await prisma.user.findFirst({ where: { id: params.userId, deletedAt: null } });
   if (!user) throw new Error(`User not found: ${params.userId}`);
   await assertExercisesExist(params.blocks);
   const effectiveUnit: WeightUnit =
@@ -406,7 +412,7 @@ function sameProgramPrescription(previous: string, next: string): boolean {
     block.items.map(item => [
       item.exerciseId, item.sets, item.targetReps, item.targetSeconds ?? null, item.mode, item.modifierPct,
       item.targetWeightLb, item.accessory ?? null, item.autoWeight === true, item.programLoadPct ?? null,
-      item.sourceSet ?? null, item.note ?? null,
+      item.sourceSet ?? null, item.note ?? null, item.perSide ?? null,
       item.setTargets?.map(target => [target.reps ?? null, target.seconds ?? null, target.mode ?? null,
         target.modifierPct ?? null, target.programLoadPct ?? null, target.restSeconds ?? null,
         target.sourceSet ?? null, target.note ?? null]) ?? null,

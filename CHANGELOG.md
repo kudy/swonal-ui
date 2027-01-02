@@ -2,6 +2,113 @@
 
 Short, human-readable release notes for Swonal UI. Each version section below is automatically published to GitHub Releases and displayed inside the Android Kiosk **App Update** dialog.
 
+## [2.67.0](https://github.com/brombomb/swonal-ui/compare/v2.66.0...v2.67.0) (2027-01-02)
+
+
+### New Features
+
+* **kiosk:** layouts can show a widget only `when` it's useful ([#522](https://github.com/brombomb/swonal-ui/issues/522)) ([939ee4e](https://github.com/brombomb/swonal-ui/commit/939ee4eee3851fd8ecc0f48d05f7125ed887c290))
+* **kiosk:** optional rep bars card: each rep's lifting power, left and right ([#478](https://github.com/brombomb/swonal-ui/issues/478)) ([90dde9f](https://github.com/brombomb/swonal-ui/commit/90dde9f0d8dc70ecbed58fffea171e48974729bf))
+* **kiosk:** the cable bars show the lifter's own range ([#514](https://github.com/brombomb/swonal-ui/issues/514)) ([1a6facf](https://github.com/brombomb/swonal-ui/commit/1a6facf1b830524e008a2d7f4a1e3625c4a9909d))
+
+## [2.66.0](https://github.com/brombomb/swonal-ui/compare/v2.65.1...v2.66.0) (2027-01-02)
+
+
+### New Features
+
+* **kiosk:** left and right range and speed graphs as a layout piece ([#503](https://github.com/brombomb/swonal-ui/issues/503)) ([666fc13](https://github.com/brombomb/swonal-ui/commit/666fc13c886f5153a125bae8c35714ba61890502))
+* **kiosk:** save unlogged Free Lift reps when lifting starts at another weight ([#491](https://github.com/brombomb/swonal-ui/issues/491)) ([0513d8c](https://github.com/brombomb/swonal-ui/commit/0513d8c4915004b8ce160fc7a5082a9a41d84efd))
+* **kiosk:** show heart rate as a row, a top-bar button, or not at all ([#474](https://github.com/brombomb/swonal-ui/issues/474)) ([a7f7fe3](https://github.com/brombomb/swonal-ui/commit/a7f7fe3feb194e052cfe0f43ec06a0eec5340805))
+* **kiosk:** show which side comes now on the log button and the dial ([#513](https://github.com/brombomb/swonal-ui/issues/513)) ([323b837](https://github.com/brombomb/swonal-ui/commit/323b83702bb15bb17cd1801305ee379b31282145))
+
+
+### Bug Fixes
+
+* **kiosk,server-app:** say which side a program's left or right row is for ([#521](https://github.com/brombomb/swonal-ui/issues/521)) ([ed16d6b](https://github.com/brombomb/swonal-ui/commit/ed16d6bbfcc045ede099d538f1b9e4777188659d))
+
+## [2.65.1](https://github.com/brombomb/swonal-ui/compare/v2.65.0...v2.65.1) (2027-01-02)
+
+
+### Bug Fixes
+
+* **kiosk:** connect a watch reliably and keep it paired ([#488](https://github.com/brombomb/swonal-ui/issues/488)) ([438752b](https://github.com/brombomb/swonal-ui/commit/438752b66eb3c7fd9896eee626877da0164a32ec))
+* **kiosk:** keep the bar after a daemon restart when the server echoes it ([#524](https://github.com/brombomb/swonal-ui/issues/524)) ([16b484d](https://github.com/brombomb/swonal-ui/commit/16b484daf76b8639888ebff863858331f9f3333a))
+* show the cables' real speed on the workout screen ([#523](https://github.com/brombomb/swonal-ui/issues/523)) ([281c502](https://github.com/brombomb/swonal-ui/commit/281c502bcb4fb3638d573a1aaab0fc53051ce1f7))
+
+## [2.65.0](https://github.com/brombomb/swonal-ui/compare/v2.64.0...v2.65.0) (2027-01-01)
+
+
+### New Features
+
+* **kiosk:** a layout made for a newer swonal opens, with a warning ([#502](https://github.com/brombomb/swonal-ui/issues/502)) ([d2d8adf](https://github.com/brombomb/swonal-ui/commit/d2d8adf3c1fc5e77124a21b0a571a78c481b57ab))
+
+## [2.64.0](https://github.com/brombomb/swonal-ui/compare/v2.63.0...v2.64.0) (2026-12-31)
+
+
+### New Features
+
+* **kiosk:** layouts 5: panels, a button that opens widgets on a card ([#493](https://github.com/brombomb/swonal-ui/issues/493)) ([385165c](https://github.com/brombomb/swonal-ui/commit/385165cd9a1fbe5143599ff1016177da1d32766c))
+
+## [2.63.0](https://github.com/brombomb/swonal-ui/compare/v2.62.0...v2.63.0) (2026-12-31)
+
+
+### New Features
+
+* **kiosk:** layouts 4/4: choose the workout screen layout (Standard or Flow) ([#483](https://github.com/brombomb/swonal-ui/issues/483)) ([f5e353b](https://github.com/brombomb/swonal-ui/commit/f5e353bd29b791561358bf4da46d6192aacf4e14))
+
+## [2.62.0](https://github.com/brombomb/swonal-ui/compare/v2.61.0...v2.62.0) (2026-12-31)
+
+
+### New Features
+
+* **kiosk:** layouts 3/4: build the workout screen from single widgets ([#482](https://github.com/brombomb/swonal-ui/issues/482)) ([bb804e1](https://github.com/brombomb/swonal-ui/commit/bb804e1cb724980727a68e8006aaca48ee5860d7))
+
+## [2.61.0](https://github.com/brombomb/swonal-ui/compare/v2.60.0...v2.61.0) (2026-12-31)
+
+
+### New Features
+
+* run each set of a one-side move as Side 1, then Side 2 ([#469](https://github.com/brombomb/swonal-ui/issues/469)) ([1aca82d](https://github.com/brombomb/swonal-ui/commit/1aca82d123ce31d53870dfc99490f6171e01d502))
+
+## [2.60.0](https://github.com/brombomb/swonal-ui/compare/v2.59.0...v2.60.0) (2026-12-31)
+
+
+### New Features
+
+* **kiosk:** layouts 1/4: layout file format, widget list and checker ([#480](https://github.com/brombomb/swonal-ui/issues/480)) ([65a5d84](https://github.com/brombomb/swonal-ui/commit/65a5d84a83ef065805ef1499a3bd1eafff70f44c))
+* **kiosk:** layouts 2/4: arrange the workout screen from standard.json ([#481](https://github.com/brombomb/swonal-ui/issues/481)) ([e478ca4](https://github.com/brombomb/swonal-ui/commit/e478ca47d3328ba203acb8e28a9b2c8849471b38))
+
+
+### Bug Fixes
+
+* **daemon:** rotate daemon.log on a Python without os.link ([#489](https://github.com/brombomb/swonal-ui/issues/489)) ([265e9f3](https://github.com/brombomb/swonal-ui/commit/265e9f3a1e0742fa1f9f90164ecd47cb0e4fa76c))
+* **kiosk:** keep the display on under full-screen pages, so it can't time out and cut the motor link ([#479](https://github.com/brombomb/swonal-ui/issues/479)) ([6178afd](https://github.com/brombomb/swonal-ui/commit/6178afd30cadcb1f939c946aec6c187e3c1a8d07))
+
+## [2.59.0](https://github.com/brombomb/swonal-ui/compare/v2.58.0...v2.59.0) (2026-12-30)
+
+
+### New Features
+
+* **daemon:** supervisor turns resistance off the moment the daemon dies ([#464](https://github.com/brombomb/swonal-ui/issues/464)) ([36a4f05](https://github.com/brombomb/swonal-ui/commit/36a4f05aaf30d0ea2a0bc17a68e468c50dc09229))
+* **kiosk,server-app:** a Free Lift set keeps counting until it is logged ([#477](https://github.com/brombomb/swonal-ui/issues/477)) ([061f9b9](https://github.com/brombomb/swonal-ui/commit/061f9b9fadf18842a8a329d48f062aba673e66a1))
+
+
+### Bug Fixes
+
+* **kiosk:** count negative spotted weight as assist, so V1 Burnout reps show apart ([#467](https://github.com/brombomb/swonal-ui/issues/467)) ([123c468](https://github.com/brombomb/swonal-ui/commit/123c468f0f1de3169f28d2d58f7ffd37abcd1a88))
+
+## [2.58.0](https://github.com/brombomb/swonal-ui/compare/v2.57.0...v2.58.0) (2026-12-30)
+
+
+### New Features
+
+* sync Workout Screen settings with the profile and edit them from the Companion ([#461](https://github.com/brombomb/swonal-ui/issues/461)) ([9d1a0cc](https://github.com/brombomb/swonal-ui/commit/9d1a0cc4fc4bb44133ce7c51d09db7a36d922215))
+
+
+### Bug Fixes
+
+* remove a lifter's routines and friends with the lifter ([#460](https://github.com/brombomb/swonal-ui/issues/460)) ([01b79b8](https://github.com/brombomb/swonal-ui/commit/01b79b8aa0a48a3f413b680d0dc695ebe32f74a5))
+
 ## [2.57.0](https://github.com/brombomb/swonal-ui/compare/v2.56.0...v2.57.0) (2026-12-30)
 
 

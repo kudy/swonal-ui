@@ -58,6 +58,7 @@ import {
   getExperimentalModesEnabled,
   setExperimentalModesEnabled,
 } from './services/runtimeSettings';
+import { sweepOrphanedLifterRows } from './services/lifterRows';
 import { sessionCoordinator } from './services/sessionState';
 import { ACCESSORIES, declarationOwnerOf, declarationRequestOf, expectedAccessoryOf } from './accessories';
 import { ROTATION_REFUSAL_MATCH_MS, rotationWeightHold } from './services/rotationWeight';
@@ -157,6 +158,17 @@ export async function createSwonalServer(
     await upgradeLibrarySlots();
   } catch {
     console.warn('[programs] Could not refresh legacy library workouts. Keeping saved templates.');
+  }
+
+  // Routines and friends a removed lifter left live (before removal flagged them). A failure is
+  // logged, not fatal: the lists already skip them.
+  try {
+    const swept = await sweepOrphanedLifterRows(prisma);
+    if (swept.templates + swept.friends > 0) {
+      console.log(`[users] removed ${swept.templates} routine(s) and ${swept.friends} friend(s) of deleted lifters`);
+    }
+  } catch (err) {
+    console.error('[users] orphaned routine sweep failed:', err);
   }
 
   // Never auto-seed dummy profiles (Alex & Taylor) on startup. Built-in exercises are already
@@ -351,12 +363,14 @@ export async function createSwonalServer(
     const inLeft = isObj(incoming.left_cable) ? incoming.left_cable : {};
     const inRight = isObj(incoming.right_cable) ? incoming.right_cable : {};
     const inArms = isObj(incoming.arm_positions) ? incoming.arm_positions : {};
+    // An older daemon sends a cable without its real speed: the last one known isn't this frame's.
+    const noSpeed = (cable: Record<string, unknown>) => ('velocity' in cable ? { speed_in_s: null } : {});
     return {
       ...fallback,
       ...incoming,
       type: 'telemetry',
-      left_cable: { ...fbLeft, ...inLeft },
-      right_cable: { ...fbRight, ...inRight },
+      left_cable: { ...fbLeft, ...noSpeed(inLeft), ...inLeft },
+      right_cable: { ...fbRight, ...noSpeed(inRight), ...inRight },
       arm_positions: {
         height: {
           ...(isObj(fbArms.height) ? fbArms.height : { left: 4, right: 4 }),
@@ -398,6 +412,8 @@ export async function createSwonalServer(
       payload.type === 'program_shelf_updated' ||
       payload.type === 'users_updated' ||
       payload.type === 'user_updated' ||
+      // A Workout Screen layout changed (Companion): stored with a new profile revision, which a pull brings in.
+      payload.type === 'screen_prefs_updated' ||
       payload.type === 'templates_updated' ||
       payload.type === 'exercises_updated'
     ) {

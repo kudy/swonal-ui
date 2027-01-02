@@ -97,6 +97,7 @@ open class AppSettingsDialog : BaseSwonalDialog() {
     private var silentModeCardUserId: String? = null
     // The Workout Screen card's Coach row (Tab 0): follows a coach saved while Settings is open
     private var liveCoachRow: CoachRowSync? = null
+    private var liveLayoutRows: WorkoutScreenRowsSync? = null
 
     private var localTlsStatus: TextView? = null
 
@@ -345,6 +346,7 @@ open class AppSettingsDialog : BaseSwonalDialog() {
                         syncAccessoryRow(st)
                         syncWeekStartRow(st)
                         liveCoachRow?.sync(st.coachConfigured)
+                        liveLayoutRows?.sync(st.workoutLayoutByUser)
                     }
                 }
             }
@@ -459,6 +461,7 @@ open class AppSettingsDialog : BaseSwonalDialog() {
         liveSilentModeTv = null
         silentModeCardUserId = null
         liveCoachRow = null
+        liveLayoutRows = null
         bodyContainer.removeAllViews()
         when (activeTab) {
             0 -> renderProfilesTab()
@@ -886,11 +889,26 @@ open class AppSettingsDialog : BaseSwonalDialog() {
         prefsCard.addView(hexRow)
         bodyContainer.addView(prefsCard)
 
-        // 1b. Workout Screen Card: which optional cards this lifter sees (kiosk-local)
+        // 1b. Workout Screen Card: which optional cards this lifter sees (stored with the profile, synced, also editable from the Companion)
         val screenCard = createSurfaceCard()
         screenCard.addView(makeCardHeading(
             "Workout Screen — ${activeUser?.name ?: "Active Lifter"}",
             "Show, shrink or hide the optional cards. WEIGHT OFF, the cable bars, ±weight, rest timer, safety banners, Complete & Log Set and the modes always stay. Changes show once the weight is off."
+        ))
+        // For the whole kiosk (WorkoutScreenStyle); MainActivity rebuilds the screen once it can.
+        val layoutNames = com.swonal.kiosk.model.WorkoutScreenStyle.ALL.associate { style ->
+            style.id to style.name { path -> requireContext().assets.open(path).bufferedReader().use { it.readText() } }
+        }
+        val (styleRow, styleValTv) = makeLargeToggleRow("Layout", layoutNames.getValue(app.prefs.workoutScreenLayoutId))
+        styleRow.setOnClickListener {
+            val next = com.swonal.kiosk.model.WorkoutScreenStyle.after(app.prefs.workoutScreenLayoutId)
+            app.prefs.workoutScreenLayoutId = next.id
+            styleValTv.text = layoutNames.getValue(next.id)
+        }
+        screenCard.addView(styleRow)
+        screenCard.addView(makeRowNote(
+            "For everyone on this Tonal. Flow puts the routine progress on top and the modes in one row, and shows the form demo video where the arm setup was, once the arms read right. " +
+                "It changes a few seconds after Settings is closed, once the weight is off, no set is in progress and nobody touches the screen, or else when the app next starts."
         ))
         val (demoRow, demoValTv) = makeLargeToggleRow("Form Demo Video (PiP)", if (localDemoPip) "Shown" else "Hidden")
         demoRow.setOnClickListener {
@@ -923,23 +941,31 @@ open class AppSettingsDialog : BaseSwonalDialog() {
                 }.also { it.sync(ui.coachConfigured) }
             }
             val note = when (card) {
+                WorkoutCard.REP_BARS ->
+                    "One bar per rep, in watts. Takes the Symmetry/Velocity row's place; their settings come back when hidden."
                 WorkoutCard.PROGRESS ->
-                    "Where you are in a routine: block, round and sets. Compact is one thin line. It gives up its place first when the screen is full."
+                    "Where you are in a routine: block, round and sets. Compact is one thin line. On the Standard screen it gives up its place first when the screen is full."
                 WorkoutCard.VELOCITY ->
                     "Symmetry and Velocity show only while VBT & Symmetry Telemetry is On. Hiding Velocity also hides its fatigue prompt to switch on Spotter."
                 WorkoutCard.AUDIO ->
                     "Speaker button: a top-bar button opens the volume, Voice and Call Agent while the weight is off; it closes on its own, on a tap elsewhere or when the weight comes on. Hidden: no volume control on screen."
+                WorkoutCard.HEART_RATE ->
+                    "Top-bar button: a button beside your name shows BPM and zone, and opens the same settings. Hidden: heart rate from a connected wearable is still recorded, but a Bluetooth wearable can only be connected or reconnected from the row or button."
                 else -> null
             }
             if (note != null) screenCard.addView(makeRowNote(note))
         }
         val (resetRow, _) = makeLargeToggleRow("Reset Workout Screen", "Default")
         resetRow.setOnClickListener {
-            repo.setWorkoutLayout(cardUserId, WorkoutLayout.DEFAULT)
+            repo.resetWorkoutLayout(cardUserId)
             layoutValueViews.forEach { (card, tv) -> tv.text = card.label(shownLayout().modeOf(card)) }
         }
         screenCard.addView(resetRow)
         bodyContainer.addView(screenCard)
+        // Follows a change from a sync or the Companion while this is open.
+        liveLayoutRows = WorkoutScreenRowsSync(cardUserId) { card, label ->
+            layoutValueViews[card]?.let { if (it.text.toString() != label) it.text = label }
+        }
 
         // 2. Household Lifters Card
         val rosterCard = createSurfaceCard()
@@ -3618,5 +3644,13 @@ internal class CoachRowSync(private val show: (configured: Boolean) -> Unit) {
         if (configured == shown) return
         shown = configured
         show(configured)
+    }
+}
+
+/** Keeps the Workout Screen rows' labels showing [userId]'s stored layout while Settings is open. */
+internal class WorkoutScreenRowsSync(private val userId: String?, private val show: (WorkoutCard, String) -> Unit) {
+    fun sync(layoutByUser: Map<String, WorkoutLayout>) {
+        val layout = userId?.let { layoutByUser[it] } ?: WorkoutLayout.DEFAULT
+        WorkoutCard.values().forEach { show(it, it.label(layout.modeOf(it))) }
     }
 }
