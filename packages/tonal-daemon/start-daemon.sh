@@ -93,7 +93,8 @@ if [ -f "$ADBD_BOOT_SCRIPT" ] && [ ! -L "$ADBD_BOOT_SCRIPT" ] && grep -q '^    #
                 proc_pid="${proc_dir#/proc/}"
                 [ "$proc_pid" = "$$" ] && continue
                 [ "$proc_pid" = "$PPID" ] && continue
-                proc_cmd=$(tr '\0' ' ' < "$proc_dir/cmdline" 2>/dev/null) || continue
+                # cat, not `tr < file`: Android 6's tr never ends when the process is gone by then.
+                proc_cmd=$(cat "$proc_dir/cmdline" 2>/dev/null | tr '\0' ' ') || continue
                 case "$proc_cmd" in
                     *" -c "*|*"-c "*) continue ;;
                     "$ADBD_BOOT_SCRIPT"|"$ADBD_BOOT_SCRIPT "*|\

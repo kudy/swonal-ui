@@ -555,7 +555,8 @@ EOF
         pid=\"\${p#/proc/}\"
         [ \"\$pid\" = \"\$\$\" ] && continue
         [ \"\$pid\" = \"\$PPID\" ] && continue
-        cmd=\$(tr \"\\0\" \" \" < \"\$p/cmdline\" 2>/dev/null) || continue
+        # cat, not tr < file: Android 6 tr never ends when the process is gone by then
+        cmd=\$(cat \"\$p/cmdline\" 2>/dev/null | tr \"\\0\" \" \") || continue
         case \"\$cmd\" in
           *\" -c \"*|*\"-c \"*) continue ;;
           /data/adb/service.d/00-swonal-adbd.sh|/data/adb/service.d/00-swonal-adbd.sh\" \"|\
