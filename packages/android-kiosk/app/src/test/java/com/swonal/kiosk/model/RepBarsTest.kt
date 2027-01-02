@@ -347,6 +347,8 @@ class RepBarsTest {
         rig.sync() // the counter still says one of the set's reps was lighter
         assertEquals(listOf(true), rig.reps.map { it.lighter })
         assertEquals(1, rig.state.lighterReps)
+        rig.rep()
+        assertEquals(listOf(true, false), rig.reps.map { it.lighter }, "the next full rep is no lighter one")
     }
 
     @Test
@@ -635,6 +637,8 @@ class RepBarsTest {
         rig.sync()
         assertEquals(1, rig.state.lighterReps)
         assertTrue(rig.reps.single().lighter)
+        rig.rep()
+        assertEquals(listOf(true, false), rig.reps.map { it.lighter }, "the next full rep is no lighter one")
     }
 
     @Test

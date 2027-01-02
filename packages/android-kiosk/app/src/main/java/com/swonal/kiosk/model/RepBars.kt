@@ -330,7 +330,7 @@ class RepBarsModel {
         }
     }
 
-    private class Rep(var left: Stroke?, var right: Stroke?, val lighter: Boolean)
+    private class Rep(var left: Stroke?, var right: Stroke?, var lighter: Boolean)
 
     private val left = Cable()
     private val right = Cable()
@@ -425,6 +425,16 @@ class RepBarsModel {
             lighterSeen = lighterReps
             dirty = true
         }
+        // The counter's lighter count is what gets logged: when it marks a rep already counted, or a −1 took the lighter
+        // rep's bar, the newest take the mark, and keep it when the next rep comes
+        var unmarked = minOf(lighterReps, reps.size) - reps.count { it.lighter }
+        for (i in reps.indices.reversed()) {
+            if (unmarked <= 0) break
+            if (reps[i].lighter) continue
+            reps[i].lighter = true
+            unmarked--
+            dirty = true
+        }
         if (assist != lighterAssist) {
             assist = lighterAssist
             dirty = true
@@ -434,9 +444,7 @@ class RepBarsModel {
     fun state(): RepBarsState {
         if (!dirty) return cached
         dirty = false
-        // The counter's lighter count is what gets logged: after a −1 took the lighter rep's bar, the newest show it
-        var unmarked = minOf(lighterSeen, reps.size) - reps.count { it.lighter }
-        val bars = reps.asReversed().map { RepBar(watts(it.left), watts(it.right), it.lighter || unmarked-- > 0) }.asReversed()
+        val bars = reps.map { RepBar(watts(it.left), watts(it.right), it.lighter) }
         cached = RepBarsState(bars, goal, minOf(lighterSeen, bars.size), assist, takingTurns)
         return cached
     }
