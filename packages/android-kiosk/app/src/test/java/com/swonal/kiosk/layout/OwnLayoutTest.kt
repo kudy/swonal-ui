@@ -25,7 +25,10 @@ class OwnLayoutTest {
     }
 
     @AfterEach
-    fun restoreHandler() = Thread.setDefaultUncaughtExceptionHandler(before)
+    fun restoreHandler() {
+        OwnLayoutCrashGuard.resetForTest()
+        Thread.setDefaultUncaughtExceptionHandler(before)
+    }
 
     /** A start of the app in a new process, as MainActivity makes it. */
     private fun restart() = OwnLayout(prefs, { time }, "process-${++processes}").start()

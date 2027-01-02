@@ -205,10 +205,14 @@ class LayoutLibraryApiTest {
 
     @Test
     fun `the revision doesn't go down when old tombstones are forgotten`() {
-        (1..3).forEach { call("PUT", "/l$it", TestLayouts.named("l$it")) }
-        val before = call("GET", "").etag
-        call("DELETE", "/l1")
-        assertTrue(call("GET", "").etag!! > before!!)
+        val most = com.swonal.kiosk.layout.LayoutLibraryRules.MAX_TOMBSTONES
+        (1..most + 2).forEach {
+            call("PUT", "/l$it", TestLayouts.named("l$it"))
+            call("DELETE", "/l$it")
+        }
+        val library = kotlinx.coroutines.runBlocking { repo.layoutLibraryStore.snapshot() }
+        assertEquals((3..most + 2).map { "l$it" }.toSet(), library.layouts.map { it.id }.toSet(), "the newest are kept")
+        assertEquals(2L * (most + 2), library.revision)
     }
 
     @Test

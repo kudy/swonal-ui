@@ -139,19 +139,20 @@ object LayoutChoices {
     /**
      * The lines under the row, or null for none: why the picked layout isn't the screen ([off]: the app turned it
      * off), and which others can't be picked. [pickedName]: what it was called, for one that has been deleted.
+     * No [library]: not read yet, so nothing is known to be gone.
      */
-    fun note(pickedId: String?, off: OwnLayoutOff?, library: List<LayoutLibraryEntry>, pickedName: String? = null): String? {
+    fun note(pickedId: String?, off: OwnLayoutOff?, library: List<LayoutLibraryEntry>?, pickedName: String? = null): String? {
         val lines = mutableListOf<String>()
         if (pickedId != null) {
-            val entry = library.firstOrNull { it.id == pickedId }
+            val entry = library?.firstOrNull { it.id == pickedId }
             // What is wrong with the file now comes before why it was turned off earlier.
             val why = when {
-                entry == null -> "It was deleted."
-                else -> entry.problem?.let(::plain) ?: off?.text
+                entry == null && library != null -> "It was deleted."
+                else -> entry?.problem?.let(::plain) ?: off?.text
             }
             if (why != null) lines += "${entry?.name ?: pickedName ?: pickedId}: $why The standard screen shows instead."
         }
-        own(library).filter { it.problem != null && it.id != pickedId }
+        own(library.orEmpty()).filter { it.problem != null && it.id != pickedId }
             .forEach { lines += "Can't pick ${it.name}${if (it.notYet) " yet" else ""}: ${plain(it.problem!!)}" }
         return lines.joinToString("\n").ifEmpty { null }
     }

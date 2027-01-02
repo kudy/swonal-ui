@@ -215,7 +215,9 @@ data class KioskUiState(
      */
     val themeLibrary: List<ThemeLibraryEntry> = emptyList(),
     /** This Tonal's own layout files, each checked with this app's codec. */
-    val layoutLibrary: List<com.swonal.kiosk.layout.LayoutLibraryEntry> = emptyList()
+    val layoutLibrary: List<com.swonal.kiosk.layout.LayoutLibraryEntry> = emptyList(),
+    /** Whether [layoutLibrary] has been read since the app started. */
+    val layoutLibraryRead: Boolean = false
 ) {
     val activeUser: User?
         get() = users.firstOrNull { it.id == sessionState.activeUserId } ?: users.firstOrNull()
@@ -11389,7 +11391,9 @@ class SwonalRepository(
             if (revision < layoutPublishedRevision) return
             layoutPublishedRevision = revision
             prefs.ownLayout.libraryChanged(entries)
-            _uiStateFlow.update { if (it.layoutLibrary == entries) it else it.copy(layoutLibrary = entries) }
+            _uiStateFlow.update {
+                if (it.layoutLibraryRead && it.layoutLibrary == entries) it else it.copy(layoutLibrary = entries, layoutLibraryRead = true)
+            }
         }
     }
 

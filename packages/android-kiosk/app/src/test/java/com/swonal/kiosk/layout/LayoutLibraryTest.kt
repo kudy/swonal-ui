@@ -85,6 +85,12 @@ class LayoutLibraryTest {
     }
 
     @Test
+    fun `before the library has been read, no layout is called deleted`() {
+        assertNull(LayoutChoices.note("mine", null, null, "Mine"))
+        assertTrue(OwnLayoutOff.STOPPED_TWICE.text in LayoutChoices.note("mine", OwnLayoutOff.STOPPED_TWICE, null, "Mine")!!)
+    }
+
+    @Test
     fun `a file that is gone or unusable now is said before why it was turned off`() {
         assertTrue("It was deleted." in LayoutChoices.note("gone", OwnLayoutOff.STOPPED_TWICE, library)!!)
         val broken = LayoutChoices.note("broken", OwnLayoutOff.NOT_BUILT, library)!!
