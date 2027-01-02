@@ -490,23 +490,32 @@ _REP_CFG_ENV_OFF = frozenset({"0", "false", "no", "off"})
 
 
 def _rep_detection_config_enabled(config: dict) -> bool:
-    """Whether the opt-in rep-detection presets are on. Off wins:
+    """Whether the rep-detection presets are sent. On unless turned off, and off wins:
+    ``daemon.rep_detection_config`` is the YAML boolean false (PyYAML also reads no / off so), or
+    env ``REP_DETECTION_CONFIG`` is 0/false/no/off, whatever the other says.
 
-    - Off if ``daemon.rep_detection_config`` is the YAML boolean false, or env
-      ``REP_DETECTION_CONFIG`` is 0/false/no/off, whatever the other says.
-    - Otherwise on if the config key is the YAML boolean true, or the env var is 1/true/yes/on.
-    - Otherwise off (missing key, any other value, unset or unrecognised env value).
-
-    Only a real boolean counts in the file. PyYAML (YAML 1.1) reads unquoted true/false, yes/no
-    and on/off (any case) as booleans, so ``rep_detection_config: yes`` turns it on; a quoted
-    ``"true"``, a number (1) or anything else does not.
+    Nothing else counts as false: a quoted "false", a 0 or any other value leaves them on, and
+    is logged.
     """
-    daemon_cfg = config.get("daemon") or {}
-    raw = daemon_cfg.get("rep_detection_config") if isinstance(daemon_cfg, dict) else None
+    daemon_cfg = config.get("daemon")
+    if not isinstance(daemon_cfg, dict):
+        daemon_cfg = {}
+    raw = daemon_cfg.get("rep_detection_config")
     env = os.getenv("REP_DETECTION_CONFIG", "").strip().lower()
-    if raw is False or env in _REP_CFG_ENV_OFF:
-        return False
-    return raw is True or env in _REP_CFG_ENV_ON
+    off = raw is False or env in _REP_CFG_ENV_OFF
+    odd = []
+    if "rep_detection_config" in daemon_cfg and not isinstance(raw, bool):
+        odd.append("daemon.rep_detection_config: %r" % (raw,))
+    if env and env not in _REP_CFG_ENV_ON and env not in _REP_CFG_ENV_OFF:
+        odd.append("REP_DETECTION_CONFIG=%r" % env)
+    if odd:
+        logger.warning(
+            "Ignored %s (not true or false). Rep detection presets are %s; unquoted false or "
+            "REP_DETECTION_CONFIG=0 turns them off.",
+            " and ".join(odd),
+            "off" if off else "on",
+        )
+    return not off
 
 
 # How often a preset that couldn't go out yet is tried again, and the answers that end the trying:
@@ -531,6 +540,11 @@ def _clean_exercise_text(value: Optional[str]) -> Optional[str]:
     if len(text) > _EXERCISE_TEXT_MAX:
         text = text[: _EXERCISE_TEXT_MAX - 1] + "\u2026"
     return text or None
+
+
+class RepPresetNotReset(ValueError):
+    """A mode other than Standard was refused: the board may hold the short-range rep preset and
+    the normal one couldn't go out first. ValueError, so the apps show the message."""
 
 
 class MotorLoadRefused(ValueError):
@@ -2173,8 +2187,8 @@ class MotorBridge:
             task = loop.create_task(self._restore_maintenance_lock())
             self._lock_persist_tasks.add(task)
             task.add_done_callback(self._lock_persist_tasks.discard)
-        # Opt-in, OFF by default: send the board stock's rep-detection presets (message 0x0014)
-        # when an app declares the exercise (set_exercise), weight off only. See set_exercise.
+        # On by default: send the board stock's rep-detection presets (message 0x0014) when an app
+        # declares the exercise (set_exercise), weight off only. See set_exercise.
         self.rep_detection_config_enabled = _rep_detection_config_enabled(config)
         self.current_exercise: Optional[dict] = None
         # What was last sent, and on which controller (a reconnect makes a new one, and the
@@ -2184,6 +2198,11 @@ class MotorBridge:
         # start-up settings, and the controller that was decided for: see _rep_preset_may_be_set().
         self._rep_preset_set = False
         self._rep_preset_ctrl: Any = None
+        # The board must never run a mode other than Standard on the short-range preset: whether
+        # it may hold that one (decided per controller with _rep_preset_set), and whether it may
+        # hold another mode's profile (set before such a write, cleared by a full Standard one).
+        self._rep_short_possible = False
+        self._board_mode_may_differ = False
         self._rep_resend_task: Optional[asyncio.Future] = None
         self.cable_zero_offsets = {"left": 0.0, "right": 0.0}
         self.last_calibrated_at: Optional[float] = None
@@ -2783,7 +2802,7 @@ class MotorBridge:
                     )
                 if not self._link_lost:
                     await self._bring_up_link_unlocked(disable_first, startup=startup)
-                    # Weight confirmed (or known) off: the opt-in rep-detection preset once more,
+                    # Weight confirmed (or known) off: the rep-detection preset once more,
                     # in its own task once the lock is released (a no-op unless it is on and an
                     # exercise was declared; unchanged bytes on the same link are not resent).
                     self._schedule_rep_detection_resend("after bring-up")
@@ -3962,6 +3981,7 @@ class MotorBridge:
             # owed (as any supported profile written in full does, see
             # _set_target_weight_unlocked()). A weight alone doesn't, so the revert stays owed.
             self._pending_experimental_revert = False
+            self._board_mode_may_differ = False
         return weight_lb
 
     async def _write_switch_minimum_profile(self, ctrl: Any) -> None:
@@ -4152,13 +4172,6 @@ class MotorBridge:
             raise ValueError("Cannot change resistance: motor board link lost (reconnecting)")
         if profile not in VALID_PROFILES:
             raise ValueError(f"Unsupported resistance profile: {profile}")
-        if self.rep_detection_config_enabled and profile != "standard":
-            # The presets also say where a rep's phases are, which the other modes may use to time
-            # their extra load. Not tested together, so refused while the opt-in setting is on.
-            raise ValueError(
-                f"Resistance mode '{profile}' is off while the rep-counting test setting "
-                "(rep_detection_config) is on; use Standard"
-            )
         if profile in EXPERIMENTAL_PROFILES and not self.experimental_modes_enabled:
             raise ValueError(
                 f"Experimental resistance mode '{profile}' is disabled; opt in from Admin & System settings first"
@@ -4200,6 +4213,12 @@ class MotorBridge:
                 f"Requested resistance {peak_lb:.1f}lb (in the motor's 0.1 lb steps) exceeds "
                 f"safety bounds ({self.min_weight}-{self.max_weight}lb)"
             )
+
+        short_was_allowed = self._rep_short_allowed()
+        if profile != "standard":
+            await self._clear_short_rep_preset()
+            if self._controller and not self.mock_mode:
+                self._board_mode_may_differ = True  # also if the write below fails
 
         previous_state = (self.target_weight_lb, self.profile_mode, self.modifier_pct)
         self.target_weight_lb = round(float(weight_lb), 1)
@@ -4278,6 +4297,11 @@ class MotorBridge:
             # modes off that is a supported one (experimental profiles are refused above), so a
             # pending revert to standard is done: the next enable must not overwrite it.
             self._pending_experimental_revert = False
+            if profile == "standard":
+                self._board_mode_may_differ = False
+        if self._rep_short_allowed() != short_was_allowed:
+            # The exercise's preset may be another one in this mode. Goes once the weight is off.
+            self._schedule_rep_detection_resend("mode change")
 
     def _check_disengaged_for_load(self) -> None:
         """Raise MotorLoadRefused unless a ``require_disengaged`` load may go to the motor now."""
@@ -4339,7 +4363,13 @@ class MotorBridge:
             self._check_firmware_verified_for_load()
             if require_disengaged:
                 self._check_disengaged_for_load()
-            await self._set_target_weight_unlocked(weight_lb, profile, modifier_pct)
+            try:
+                await self._set_target_weight_unlocked(weight_lb, profile, modifier_pct)
+            except RepPresetNotReset as exc:
+                if require_disengaged:
+                    # Coded, so the app owes the load and sends it again instead of dropping it.
+                    raise MotorLoadRefused("ENGAGED", str(exc)) from exc
+                raise
 
     def _check_firmware_verified_for_load(self) -> None:
         """Raise ValueError while the motor firmware on the live link isn't verified (/health
@@ -6384,9 +6414,10 @@ class MotorBridge:
         rep_profile: Optional[str] = None,
         rep_start: Optional[str] = None,
     ) -> dict:
-        """An app declares the exercise it shows. With ``daemon.rep_detection_config`` on, the
+        """An app declares the exercise it shows. Unless ``daemon.rep_detection_config`` is off, the
         board gets stock's rep-detection preset for it (message 0x0014): short range for calf
-        raises and shrugs, normal otherwise (with the start word from rep_profiles). A board that
+        raises and shrugs in Standard mode, normal otherwise (with the start word from
+        rep_profiles), so in every other mode they are counted as any exercise. A board that
         still has its own start-up settings keeps them until the first short-range move: the
         normal preset is only for taking a preset back (NOT_NEEDED, see _rep_preset_may_be_set()).
 
@@ -6414,18 +6445,17 @@ class MotorBridge:
         name = _clean_exercise_text(name)
         profile = resolve_rep_profile(exercise_id, catalog_key, rep_profile, name)
         start_at = resolve_rep_start(catalog_key, name, rep_start)
-        config = build_rep_detection_config(profile, sides, start_at)
+        build_rep_detection_config(profile, sides, start_at)  # refuses a bad start before storing
         self.current_exercise = {
             "exercise_id": exercise_id,
             "catalog_key": catalog_key,
             "name": name,
-            "rep_profile": profile,
-            "config": config,
+            "rep_profile": profile,  # the exercise's own; _wanted_rep_preset() applies the mode
+            "sides": sides,
+            "start_at": start_at,
         }
         declared = self.current_exercise
-        result = await self._send_rep_detection_config(
-            config, profile, name or catalog_key or exercise_id
-        )
+        result = await self._send_rep_detection_config()
         if self._rep_detection_retry_worthwhile(result) and self.current_exercise is declared:
             self._schedule_rep_detection_resend("retry")
         return result
@@ -6438,16 +6468,104 @@ class MotorBridge:
     def _rep_preset_may_be_set(self, ctrl: Any) -> bool:
         """Whether the board on ``ctrl`` may hold a rep-detection preset. No after a cold start seen
         on this link (it announced its firmware) until one is sent; yes on a link to a board that
-        was already running, which may have got one from an earlier daemon or the Stock app."""
+        was already running, which may have got one from an earlier daemon or the Stock app. The
+        same goes for the short-range one (_rep_short_possible) until a normal one has gone out."""
         if self._rep_preset_ctrl is not ctrl:
             self._rep_preset_ctrl = ctrl
             self._rep_preset_set = self._firmware_verified_by != FIRMWARE_VERIFIED_BY_ANNOUNCEMENT
+            self._rep_short_possible = self._rep_preset_set
         return self._rep_preset_set
 
-    async def _send_rep_detection_config(
-        self, config: Any, profile: str, label: Optional[str], why: str = "", quiet: bool = False
-    ) -> dict:
-        """One attempt to send ``config``; never waits for _cmd_lock (BUSY instead)."""
+    def _rep_short_allowed(self) -> bool:
+        """Standard only: the presets also say where a rep's phases are, which the other modes may
+        use to time their extra load, and the two were never tried together."""
+        return self.profile_mode == "standard" and not self._board_mode_may_differ
+
+    def _wanted_rep_preset(self, short_ok: Optional[bool] = None) -> tuple:
+        """(preset, config) for the exercise shown in the mode set (``short_ok`` False: in a mode
+        about to be set that isn't Standard); the plain normal one if no exercise is shown."""
+        from src.rep_profiles import PROFILE_NORMAL, PROFILE_SHORT, build_rep_detection_config
+
+        current = self.current_exercise
+        if current is None:
+            return PROFILE_NORMAL, build_rep_detection_config(PROFILE_NORMAL)
+        profile = current["rep_profile"]
+        if short_ok is None:
+            short_ok = self._rep_short_allowed()
+        if profile == PROFILE_SHORT and not short_ok:
+            profile = PROFILE_NORMAL
+        return profile, build_rep_detection_config(profile, current["sides"], current["start_at"])
+
+    def _rep_exercise_label(self) -> str:
+        current = self.current_exercise or {}
+        return current.get("name") or current.get("catalog_key") or current.get("exercise_id") or "unknown"
+
+    async def _write_rep_preset_unlocked(
+        self, ctrl: Any, send: Any, why: str, short_ok: Optional[bool] = None
+    ) -> None:
+        """Send the wanted preset (caller holds _cmd_lock and found no block reason). Raises what
+        the write raises."""
+        profile, config = self._wanted_rep_preset(short_ok)
+        payload = config.encode()
+        label = self._rep_exercise_label()
+        self._rep_preset_may_be_set(ctrl)  # decided for this link before the write below
+        self._rep_preset_set = True  # also if the write fails: the board may have got it
+        if profile == "short":
+            self._rep_short_possible = True
+        # Unknown what the board holds until the write returns, also if this is cancelled
+        # meanwhile or the write fails: the next declaration then sends again.
+        self._rep_cfg_sent = None
+        await _finish_even_if_cancelled(_invoke_controller(send, config))
+        self._rep_cfg_sent = (ctrl, payload, profile)
+        self._rep_short_possible = profile == "short"
+        logger.info(
+            "Rep detection config sent (0x0014): %s for %s%s, start %s, payload %s",
+            profile,
+            label,
+            why,
+            {-1: "min", 1: "max"}.get(int(config.mov_start_at_min_or_max)),
+            payload.hex(),
+        )
+
+    async def _clear_short_rep_preset(self) -> None:
+        """Before a profile of a mode other than Standard is written (caller holds _cmd_lock): a
+        board that may hold the short-range preset gets the normal one first, so no later engage,
+        the app's or the board's own on a handle button, can run that mode on it. Raises
+        RepPresetNotReset, with nothing changed, if it can't go out now (the weight on, not yet
+        confirmed off, a failed write)."""
+        ctrl = self._controller
+        if not self.rep_detection_config_enabled or self.mock_mode or ctrl is None:
+            return
+        send = getattr(ctrl, "configure_rep_detection", None)
+        if not callable(send) or not self._motor_commands_allowed():
+            return  # this link takes no preset (or no profile either)
+        self._rep_preset_may_be_set(ctrl)
+        if not self._rep_short_possible:
+            return
+        reason = self._rep_detection_block_reason()
+        if reason is None:
+            try:
+                await self._write_rep_preset_unlocked(ctrl, send, " (mode change)", short_ok=False)
+            except Exception as exc:  # noqa: BLE001 - refuse the mode, never escalate
+                logger.warning("Rep detection config before a mode change failed: %s", exc)
+                reason = "SEND_FAILED"
+        # The write awaited: the weight may have come on, or the link gone, meanwhile.
+        if self.weight_enabled or self._hardware_reports_engaged():
+            reason = "ENGAGED"
+        elif reason is None and (self._link_lost or self.state != "IDLE_WEIGHT_OFF"):
+            reason = "LINK_LOST" if self._link_lost else "STATE_" + str(self.state)
+        if reason is None:
+            return
+        logger.info("Mode change refused: rep detection preset not reset (%s)", reason)
+        if reason == "ENGAGED":
+            raise RepPresetNotReset(
+                "Turn the weight off to change the mode: rep counting has to be reset first"
+            )
+        raise RepPresetNotReset("Mode not changed: rep counting could not be reset. Try again.")
+
+    async def _send_rep_detection_config(self, why: str = "", quiet: bool = False) -> dict:
+        """One attempt to send the wanted preset; never waits for _cmd_lock (BUSY instead)."""
+        profile, config = self._wanted_rep_preset()
         payload = config.encode()
         start = int(getattr(config, "mov_start_at_min_or_max", 0))
         current = self.current_exercise or {}
@@ -6458,7 +6576,7 @@ class MotorBridge:
             "rep_detection_config": self.rep_detection_config_enabled,
             "sent": False,
         }
-        label = label or "unknown"
+        label = self._rep_exercise_label()
 
         def not_sent(reason: str, detail: str = "") -> dict:
             result["reason"] = reason
@@ -6490,7 +6608,8 @@ class MotorBridge:
             # behind it; the next declaration tries again. The other way round, a WEIGHT OFF waits
             # for the write below, as for any write (1 s at most, transport.py; the weight is off).
             return not_sent("BUSY")
-        # No await between the check above and here, so this acquires without waiting.
+        # No await between the check above and here, so this acquires without waiting, and the
+        # exercise and mode are still the ones ``profile`` was worked out from.
         async with self._cmd_lock:
             reason = self._rep_detection_block_reason()
             if reason is not None:
@@ -6504,28 +6623,14 @@ class MotorBridge:
                 return not_sent("UNCHANGED")
             if profile != "short" and not self._rep_preset_may_be_set(ctrl):
                 return not_sent("NOT_NEEDED")
-            self._rep_preset_may_be_set(ctrl)  # decided for this link before the write below
-            self._rep_preset_set = True  # also if the write fails: the board may have got it
-            # Unknown what the board holds until the write returns, also if this is cancelled
-            # meanwhile or the write fails: the next declaration then sends again.
-            self._rep_cfg_sent = None
             try:
-                await _finish_even_if_cancelled(_invoke_controller(send, config))
+                await self._write_rep_preset_unlocked(ctrl, send, why)
             except Exception as exc:  # noqa: BLE001 - optional message: log, never escalate
                 logger.warning(
                     "Rep detection config (%s) for %s failed to send: %s", profile, label, exc
                 )
                 result["message"] = str(exc)
                 return not_sent("SEND_FAILED")
-            self._rep_cfg_sent = (ctrl, payload, profile)
-        logger.info(
-            "Rep detection config sent (0x0014): %s for %s%s, start %s, payload %s",
-            profile,
-            label,
-            why,
-            result["rep_start"],
-            payload.hex(),
-        )
         result["sent"] = True
         return result
 
@@ -6551,11 +6656,8 @@ class MotorBridge:
                 current = self.current_exercise
                 if current is None:
                     return
-                label = current.get("name") or current.get("catalog_key") or current.get("exercise_id")
                 try:
-                    result = await self._send_rep_detection_config(
-                        current["config"], current["rep_profile"], label, why=f" ({why})", quiet=quiet
-                    )
+                    result = await self._send_rep_detection_config(why=f" ({why})", quiet=quiet)
                 except Exception as exc:  # noqa: BLE001 - optional message: log, never escalate
                     logger.warning("Rep detection config resend (%s) failed: %s", why, exc)
                     return
@@ -6594,12 +6696,12 @@ class MotorBridge:
     def rep_detection_state(self) -> dict:
         sent = self._rep_cfg_sent
         current = self.current_exercise or {}
-        config = current.get("config")
+        profile, config = self._wanted_rep_preset() if current else (None, None)
         start = getattr(config, "mov_start_at_min_or_max", None)
         return {
             "enabled": self.rep_detection_config_enabled,
             "exercise": current.get("name") or current.get("catalog_key") or current.get("exercise_id"),
-            "rep_profile": current.get("rep_profile"),
+            "rep_profile": profile,
             "rep_start": {-1: "min", 1: "max"}.get(start) if start is not None else None,
             "sent_profile": sent[2] if sent is not None and sent[0] is self._controller else None,
         }
@@ -7267,7 +7369,7 @@ class MotorBridge:
                 "timestamp": time.time(),
             }
         )
-        # The new link's board may have reset, so the opt-in rep-detection preset goes once more, in
+        # The new link's board may have reset, so the rep-detection preset goes once more, in
         # its own task: at once after a confirmed-off reconnect, else when the weight is known off.
         self._schedule_rep_detection_resend("after reconnect")
         return True

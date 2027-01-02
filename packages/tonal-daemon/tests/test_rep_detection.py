@@ -449,22 +449,29 @@ def _bridge(fake=None, **cfg) -> MotorBridge:
     return bridge
 
 
-async def test_off_by_default_sends_nothing(monkeypatch):
+async def test_on_by_default(monkeypatch):
     monkeypatch.delenv("REP_DETECTION_CONFIG", raising=False)
     fake = RepFake()
     bridge = _bridge(fake)
-    assert bridge.rep_detection_config_enabled is False
-    result = await bridge.set_exercise(catalog_key="resisted-calf-raise", name="Resisted Calf Raise")
+    assert bridge.rep_detection_config_enabled is True
+    assert (await bridge.set_exercise(catalog_key="resisted-calf-raise"))["sent"] is True
+    assert fake.sent == [(SHORT_M1_D2, False)]
+
+
+@pytest.mark.parametrize("enabled, env", [(False, None), (None, "0"), (True, "off")])
+async def test_turned_off_sends_nothing_and_refuses_no_mode(monkeypatch, enabled, env):
+    if env is None:
+        monkeypatch.delenv("REP_DETECTION_CONFIG", raising=False)
+    else:
+        monkeypatch.setenv("REP_DETECTION_CONFIG", env)
+    fake = ModeFake()
+    bridge = _bridge(fake, enabled=enabled)
+    result = await bridge.set_exercise(catalog_key="resisted-calf-raise")
     assert result["sent"] is False and result["reason"] == "DISABLED"
-    assert result["rep_profile"] == PROFILE_SHORT
-    assert fake.sent == []
-    # A non-boolean config value doesn't turn it on.
-    assert _bridge(RepFake(), enabled="true").rep_detection_config_enabled is False
-
-
-async def test_env_turns_it_on(monkeypatch):
-    monkeypatch.setenv("REP_DETECTION_CONFIG", "1")
-    assert _bridge(RepFake()).rep_detection_config_enabled is True
+    await bridge.set_target_weight(10.0, "eccentric", 20)
+    await bridge.enable_resistance()
+    await bridge.set_target_weight(10.0, "chains", 20)  # weight on, as with it never built
+    assert fake.log == ["profile:eccentric", "enable", "profile:chains"]
 
 
 async def test_sends_preset_once_per_change_with_weight_off(monkeypatch, caplog):
@@ -698,8 +705,8 @@ def test_websocket_set_exercise_reply_error_and_health(monkeypatch):
             )
             state = next_of(ws, "exercise_state")
             assert state["rep_profile"] == "short"
-            assert state["sent"] is False and state["reason"] == "DISABLED"
-            assert state["rep_detection_config"] is False
+            assert state["sent"] is False and state["reason"] == "MOCK"
+            assert state["rep_detection_config"] is True
 
             ws.send_json({"type": "set_exercise", "rep_profile": "max"})
             err = next_of(ws, "error")
@@ -712,7 +719,7 @@ def test_websocket_set_exercise_reply_error_and_health(monkeypatch):
 
         health = client.get("/health").json()
         assert health["rep_detection"] == {
-            "enabled": False,
+            "enabled": True,
             "exercise": "Resisted Calf Raise",
             "rep_profile": "short",
             "rep_start": "min",
@@ -720,48 +727,50 @@ def test_websocket_set_exercise_reply_error_and_health(monkeypatch):
         }
 
 
-def test_example_config_keeps_it_off(monkeypatch):
+def test_example_config_leaves_it_on(monkeypatch):
     monkeypatch.delenv("REP_DETECTION_CONFIG", raising=False)
-    assert _rep_detection_config_enabled(daemon_main.load_config()) is False
+    assert _rep_detection_config_enabled(daemon_main.load_config()) is True
 
 
 # --- review fixes: precedence, text, raw structure, reconnect resend, WebSocket promptness --------
 
 
 @pytest.mark.parametrize(
-    "config_value, env, enabled",
+    "config_value, env, enabled, logged",
     [
-        (None, None, False),
-        (True, None, True),
-        (False, None, False),
-        (None, "1", True),
-        (None, "on", True),
-        (None, "TRUE", True),
-        (False, "1", False),  # off wins: the file says off
-        (True, "0", False),  # off wins: the environment says off
-        (True, "off", False),
-        (True, "maybe", True),  # unrecognised env value: ignored, the file decides
-        (None, "maybe", False),
-        ("true", None, False),  # a quoted string in YAML is not a boolean
-        (1, None, False),
+        (None, None, True, False),
+        (True, None, True, False),
+        (False, None, False, False),
+        (None, "1", True, False),
+        (None, "TRUE", True, False),
+        (None, "0", False, False),
+        (False, "1", False, False),  # off wins: the file says off
+        (True, "0", False, False),  # off wins: the environment says off
+        (True, "off", False, False),
+        (None, "maybe", True, True),  # odd values change nothing, and are logged
+        (False, "maybe", False, True),
+        ("false", None, True, True),  # a quoted string in YAML is not a boolean
+        (0, None, True, True),
+        ("true", None, True, True),
     ],
 )
-def test_enable_precedence_off_wins(monkeypatch, config_value, env, enabled):
+def test_enable_precedence_off_wins(monkeypatch, caplog, config_value, env, enabled, logged):
     if env is None:
         monkeypatch.delenv("REP_DETECTION_CONFIG", raising=False)
     else:
         monkeypatch.setenv("REP_DETECTION_CONFIG", env)
     cfg = {"daemon": {} if config_value is None else {"rep_detection_config": config_value}}
     assert _rep_detection_config_enabled(cfg) is enabled
+    assert ("not true or false" in caplog.text) is logged
 
 
 def test_yaml_booleans_as_pyyaml_reads_them(monkeypatch):
     yaml = pytest.importorskip("yaml")
     monkeypatch.delenv("REP_DETECTION_CONFIG", raising=False)
-    for text, enabled in [("yes", True), ("On", True), ("TRUE", True), ("no", False), ('"true"', False), ("1", False)]:
+    for text, enabled in [("yes", True), ("On", True), ("no", False), ("Off", False), ('"false"', True), ("0", True)]:
         cfg = yaml.safe_load(f"daemon:\n  rep_detection_config: {text}\n")
         assert _rep_detection_config_enabled(cfg) is enabled, text
-    assert _rep_detection_config_enabled(yaml.safe_load("daemon:\n")) is False  # empty section
+    assert _rep_detection_config_enabled(yaml.safe_load("daemon:\n")) is True  # empty section
 
 
 def test_exercise_text_is_one_short_line():
@@ -981,28 +990,12 @@ async def test_board_already_running_gets_the_normal_preset(monkeypatch):
     assert fake.sent == [(NORMAL_P1_D2, False)]
 
 
-@pytest.mark.parametrize("profile", sorted(motor_bridge_mod.VALID_PROFILES - {"standard"}))
-async def test_other_modes_are_refused_while_it_is_on(monkeypatch, profile):
-    monkeypatch.delenv("REP_DETECTION_CONFIG", raising=False)
-    bridge = MotorBridge(_config(enabled=True, mock=True))
-    bridge.experimental_modes_enabled = True
-    before = (bridge.target_weight_lb, bridge.profile_mode, bridge.modifier_pct)
-    with pytest.raises(ValueError, match="rep_detection_config"):
-        await bridge.set_target_weight(10.0, profile, 10)
-    assert (bridge.target_weight_lb, bridge.profile_mode, bridge.modifier_pct) == before
-    await bridge.set_target_weight(12.0, "standard", 0)
-    off = MotorBridge(_config(mock=True))
-    off.experimental_modes_enabled = True
-    await off.set_target_weight(10.0, profile, 10)
-    assert off.profile_mode == profile
-
-
 async def test_no_resend_when_off_or_nothing_declared(monkeypatch):
     monkeypatch.delenv("REP_DETECTION_CONFIG", raising=False)
     bridge = _bridge(RepFake(), enabled=True)
     bridge._schedule_rep_detection_resend("after reconnect")
     assert bridge._rep_resend_task is None  # no exercise declared yet
-    off = _bridge(RepFake())
+    off = _bridge(RepFake(), enabled=False)
     await off.set_exercise(catalog_key="cable-shrug")
     off._schedule_rep_detection_resend("after reconnect")
     assert off._rep_resend_task is None
@@ -1156,3 +1149,276 @@ async def test_releasing_the_port_ends_the_resend(monkeypatch):
 def test_a_bool_is_no_number_in_a_rep_config(field):
     with pytest.raises(ValueError, match=field):
         RepDetectionConfig(**{field: True}).encode()
+
+
+# --- other modes never run on the short-range preset ---------------------------------------------
+
+
+class ModeFake(RepFake):
+    """A link that takes profiles, enables and presets, logged in order."""
+
+    def __init__(self, latch_on=False):
+        super().__init__(latch_on=latch_on)
+        self.log: list = []
+        self.configured_profile = None
+        self.fail_profile = False
+        self.during_preset = None  # called while a preset write is running
+
+    def configure_resistance(self, profile):
+        name = "other"
+        if profile.modifier_02:
+            name = "eccentric"
+        elif profile.modifier_04:
+            name = "chains"
+        elif not profile.flags:
+            name = "standard"
+        self.log.append("profile:" + name)
+        if self.fail_profile:
+            raise OSError(5, "write failed")
+        self.configured_profile = profile
+
+    def enable_resistance(self):
+        self.log.append("enable")
+
+    def disable_resistance(self):
+        super().disable_resistance()
+        self.log.append("disable")
+        self.telemetry = SimpleNamespace(device_enabled=False)  # the next sample
+
+    def configure_rep_detection(self, config):
+        self.log.append("preset:" + ("short" if config.encode() == SHORT_M1_D2 else "normal"))
+        if self.during_preset is not None:
+            self.during_preset()
+        super().configure_rep_detection(config)
+
+
+def _cold(bridge: MotorBridge) -> MotorBridge:
+    bridge._firmware_verified_by = motor_bridge_mod.FIRMWARE_VERIFIED_BY_ANNOUNCEMENT
+    return bridge
+
+
+def _mode_bridge(monkeypatch, cold=True, **cfg):
+    monkeypatch.delenv("REP_DETECTION_CONFIG", raising=False)
+    monkeypatch.setattr(motor_bridge_mod, "_REP_CFG_RETRY_SEC", 0.01)
+    fake = ModeFake()
+    bridge = _bridge(fake, **cfg)
+    if cold:
+        _cold(bridge)
+    bridge.experimental_modes_enabled = True
+    # A fake link has no receive-order record, so its next sample stands for the confirmation.
+    monkeypatch.setattr(bridge, "_latest_disengage_write_confirmed", lambda: True)
+    return bridge, fake
+
+
+async def _resent(bridge: MotorBridge) -> None:
+    await asyncio.wait_for(bridge._rep_resend_task, 1.0)
+
+
+@pytest.mark.parametrize("profile", sorted(motor_bridge_mod.VALID_PROFILES - {"standard"}))
+async def test_cold_start_without_a_short_move_sends_and_refuses_nothing(monkeypatch, profile):
+    bridge, fake = _mode_bridge(monkeypatch)
+    await bridge.set_exercise(catalog_key="bench-press")
+    await bridge.set_target_weight(10.0, profile, 10)
+    await bridge.enable_resistance()
+    await bridge.set_target_weight(11.0, profile, 10)
+    await bridge.set_target_weight(11.0, "standard", 0)
+    await bridge.set_target_weight(11.0, profile, 10)
+    assert not [entry for entry in fake.log if entry.startswith("preset:")]
+    assert bridge.profile_mode == profile
+
+
+@pytest.mark.parametrize("profile", sorted(motor_bridge_mod.VALID_PROFILES - {"standard"}))
+async def test_any_other_mode_gets_the_normal_preset_before_its_profile(monkeypatch, profile):
+    bridge, fake = _mode_bridge(monkeypatch)
+    await bridge.set_exercise(catalog_key="resisted-calf-raise")
+    await bridge.set_target_weight(10.0, profile, 10)
+    assert fake.log[:2] == ["preset:short", "preset:normal"]
+    assert fake.log[2].startswith("profile:") and len(fake.log) == 3
+    assert bridge.rep_detection_state()["sent_profile"] == PROFILE_NORMAL
+    assert bridge.rep_detection_state()["rep_profile"] == PROFILE_NORMAL
+    # A calf raise declared again in that mode stays on the normal one.
+    assert (await bridge.set_exercise(catalog_key="cable-shrug"))["rep_profile"] == PROFILE_NORMAL
+    assert "preset:short" not in fake.log[2:]
+
+
+async def test_routine_calf_raise_curl_eccentric_calf_raise(monkeypatch):
+    bridge, fake = _mode_bridge(monkeypatch)
+    await bridge.set_exercise(catalog_key="resisted-calf-raise")
+    await bridge.set_target_weight(20.0, "standard", 0, require_disengaged=True)
+    await bridge.enable_resistance()
+    await bridge.disable_resistance()
+    fake.log.clear()
+    await bridge.set_exercise(catalog_key="biceps-curl")
+    await bridge.set_target_weight(10.0, "eccentric", 20, require_disengaged=True)
+    await bridge.enable_resistance()
+    assert fake.log == ["preset:normal", "profile:eccentric", "enable"]
+    await bridge.disable_resistance()
+    fake.log.clear()
+    await bridge.set_exercise(catalog_key="resisted-calf-raise")  # still Eccentric: normal
+    await bridge.set_target_weight(20.0, "standard", 0, require_disengaged=True)
+    await _resent(bridge)
+    # (The board already has the same normal bytes from the curl, so nothing goes for the declare.)
+    assert fake.log == ["profile:standard", "preset:short"]
+
+
+async def test_mode_change_with_the_weight_on_is_refused_and_weights_still_work(monkeypatch):
+    bridge, fake = _mode_bridge(monkeypatch)
+    await bridge.set_exercise(catalog_key="resisted-calf-raise")
+    await bridge.set_target_weight(20.0, "standard", 0)
+    await bridge.enable_resistance()
+    fake.log.clear()
+    with pytest.raises(ValueError, match="Turn the weight off to change the mode"):
+        await bridge.set_target_weight(20.0, "eccentric", 20)
+    assert fake.log == [] and bridge.profile_mode == "standard"
+    await bridge.set_target_weight(22.0, "standard", 0)
+    assert fake.log == ["profile:standard"]
+    await bridge.disable_resistance()
+    assert bridge.weight_enabled is False
+
+
+async def test_a_preset_that_cannot_go_refuses_the_mode_and_a_later_try_recovers(monkeypatch):
+    bridge, fake = _mode_bridge(monkeypatch)
+    await bridge.set_exercise(catalog_key="resisted-calf-raise")
+    await bridge.set_target_weight(20.0, "standard", 0)
+    fake.log.clear()
+    fake.fail = True
+    with pytest.raises(ValueError, match="Mode not changed"):
+        await bridge.set_target_weight(20.0, "eccentric", 20)
+    assert fake.log == ["preset:normal"]  # no Eccentric profile behind it
+    assert bridge.profile_mode == "standard"
+    with pytest.raises(motor_bridge_mod.MotorLoadRefused) as refused:  # a step load: owed, not lost
+        await bridge.set_target_weight(20.0, "eccentric", 20, require_disengaged=True)
+    assert refused.value.code == "ENGAGED"
+    await bridge.enable_resistance()  # what is loaded is still Standard
+    assert fake.log[-1] == "enable" and "profile:eccentric" not in fake.log
+    await bridge.disable_resistance()
+    fake.fail = False
+    await bridge.set_target_weight(20.0, "eccentric", 20)
+    assert fake.log[-2:] == ["preset:normal", "profile:eccentric"]
+
+
+async def test_failed_short_send_is_taken_back_before_another_mode(monkeypatch):
+    bridge, fake = _mode_bridge(monkeypatch)
+    fake.fail = True  # the board may have got it all the same
+    assert (await bridge.set_exercise(catalog_key="cable-shrug"))["reason"] == "SEND_FAILED"
+    fake.fail = False
+    await bridge.set_target_weight(10.0, "chains", 20)
+    assert fake.log == ["preset:short", "preset:normal", "profile:chains"]
+
+
+async def test_running_board_counts_as_possibly_short(monkeypatch):
+    """A daemon restart: nothing declared yet, and the board may hold an earlier short preset."""
+    bridge, fake = _mode_bridge(monkeypatch, cold=False)
+    bridge.weight_enabled = True
+    with pytest.raises(ValueError, match="Turn the weight off"):
+        await bridge.set_target_weight(10.0, "eccentric", 20)
+    assert fake.log == []
+    bridge.weight_enabled = False
+    await bridge.set_target_weight(10.0, "eccentric", 20)
+    await bridge.set_target_weight(12.0, "eccentric", 20)  # once is enough
+    assert fake.log == ["preset:normal", "profile:eccentric", "profile:eccentric"]
+
+
+async def test_not_yet_confirmed_off_refuses_the_mode(monkeypatch):
+    bridge, fake = _mode_bridge(monkeypatch)
+    await bridge.set_exercise(catalog_key="cable-shrug")
+    monkeypatch.setattr(bridge, "_latest_disengage_write_confirmed", lambda: False)
+    with pytest.raises(ValueError, match="Mode not changed"):
+        await bridge.set_target_weight(10.0, "eccentric", 20)
+    assert fake.log == ["preset:short"]
+
+
+async def test_weight_coming_on_during_the_preset_write_refuses_the_mode(monkeypatch):
+    bridge, fake = _mode_bridge(monkeypatch)
+    await bridge.set_exercise(catalog_key="cable-shrug")
+
+    def latch_on():  # a handle button the board's firmware acts on itself
+        fake.telemetry = SimpleNamespace(device_enabled=True)
+
+    fake.during_preset = latch_on
+    with pytest.raises(ValueError, match="Turn the weight off"):
+        await bridge.set_target_weight(10.0, "eccentric", 20)
+    assert "profile:eccentric" not in fake.log and bridge.profile_mode == "standard"
+
+
+async def test_weight_off_during_the_preset_write_waits_for_that_write_only(monkeypatch):
+    bridge, fake = _mode_bridge(monkeypatch)
+    await bridge.set_exercise(catalog_key="cable-shrug")
+    writing, finish = threading.Event(), threading.Event()
+    fake.during_preset = lambda: (writing.set(), finish.wait(2.0))
+    change = asyncio.ensure_future(bridge.set_target_weight(10.0, "eccentric", 20))
+    assert await asyncio.get_event_loop().run_in_executor(None, writing.wait, 1.0), "no preset write"
+    off = asyncio.ensure_future(bridge.disable_resistance())
+    await asyncio.sleep(0.02)
+    finish.set()
+    await asyncio.wait_for(asyncio.gather(change, off), 1.0)
+    assert fake.log == ["preset:short", "preset:normal", "profile:eccentric", "disable"]
+    assert bridge.weight_enabled is False and bridge.state == "IDLE_WEIGHT_OFF"
+
+
+async def test_cancelled_preset_write_leaves_no_mode_change(monkeypatch):
+    bridge, fake = _mode_bridge(monkeypatch)
+    await bridge.set_exercise(catalog_key="cable-shrug")
+    writing, finish = threading.Event(), threading.Event()
+    fake.during_preset = lambda: (writing.set(), finish.wait(2.0))
+    change = asyncio.ensure_future(bridge.set_target_weight(10.0, "eccentric", 20))
+    assert await asyncio.get_event_loop().run_in_executor(None, writing.wait, 1.0), "no preset write"
+    change.cancel()
+    finish.set()
+    with pytest.raises(asyncio.CancelledError):
+        await change
+    assert bridge.profile_mode == "standard" and "profile:eccentric" not in fake.log
+    fake.during_preset = None
+    await bridge.set_target_weight(10.0, "eccentric", 20)  # the normal one goes again
+    assert fake.log[-2:] == ["preset:normal", "profile:eccentric"]
+
+
+async def test_no_short_preset_while_the_board_may_hold_another_mode(monkeypatch):
+    """A failed Eccentric write leaves the daemon saying Standard, but the board may have it."""
+    bridge, fake = _mode_bridge(monkeypatch)
+    fake.fail_profile = True
+    with pytest.raises(OSError):
+        await bridge.set_target_weight(10.0, "eccentric", 20)
+    assert bridge.profile_mode == "standard"
+    fake.fail_profile = False
+    assert (await bridge.set_exercise(catalog_key="cable-shrug"))["rep_profile"] == PROFILE_NORMAL
+    assert "preset:short" not in fake.log
+    await bridge.set_target_weight(10.0, "standard", 0)
+    await _resent(bridge)
+    assert fake.log[-1] == "preset:short"
+
+
+async def test_back_to_standard_with_the_weight_on_sends_short_only_once_off(monkeypatch):
+    bridge, fake = _mode_bridge(monkeypatch)
+    await bridge.set_exercise(catalog_key="cable-shrug")
+    await bridge.set_target_weight(10.0, "eccentric", 20)
+    await bridge.enable_resistance()
+    await bridge.set_target_weight(10.0, "standard", 0)
+    await asyncio.sleep(0.05)
+    assert "preset:short" not in fake.log[1:]
+    await bridge.disable_resistance()
+    await _resent(bridge)
+    assert fake.log[-1] == "preset:short"
+
+
+def test_websocket_refused_mode_change_shows_its_message_and_weight_off_follows(monkeypatch):
+    monkeypatch.setenv("MOCK_TONAL", "true")
+    monkeypatch.delenv("REP_DETECTION_CONFIG", raising=False)
+    monkeypatch.setattr(daemon_main, "_cli_mock_override", True)
+    with TestClient(daemon_main.app) as client:
+        bridge = daemon_main.motor
+        fake = ModeFake()
+        saved = (bridge._controller, bridge.mock_mode, bridge.state)
+        bridge._controller, bridge.mock_mode, bridge.state = fake, False, "ACTIVE_WEIGHT_ON"
+        bridge.weight_enabled = True  # on a board that was already running: possibly short
+        try:
+            with client.websocket_connect("/ws") as ws:
+                ws.send_json({"type": "set_weight", "weight_lb": 10.0, "profile": "eccentric", "modifier_pct": 20})
+                ws.send_json({"type": "disable_weight"})
+                assert "Turn the weight off to change the mode" in _next_of(ws, "error")["message"]
+                ws.send_json({"type": "ping"})
+                _next_of(ws, "pong")
+                assert fake.log == ["disable"]
+        finally:
+            bridge._controller, bridge.mock_mode, bridge.state = saved
+            bridge.weight_enabled = False

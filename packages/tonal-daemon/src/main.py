@@ -501,7 +501,7 @@ async def get_health():
         # Latest motor board thermal sample per location (0x1018: temperatures, fan duty and rpm,
         # read only), each with its age in seconds; null until the board sends one.
         "thermal": motor.get_thermal_status(),
-        # Opt-in rep-detection presets (daemon.rep_detection_config): what the board last got.
+        # Rep-detection presets (daemon.rep_detection_config): what the board last got.
         "rep_detection": motor.rep_detection_state(),
     }
 
@@ -740,8 +740,8 @@ async def websocket_endpoint(websocket: WebSocket):
                         json.dumps({"type": "error", "command": msg_type, "message": str(exc)})
                     )
             elif msg_type == "set_exercise":
-                # The exercise the app shows. Only used (opt-in, daemon.rep_detection_config) to
-                # send the board stock's rep-detection preset for it, weight off only. Handled in
+                # The exercise the app shows. Only used to send the board stock's rep-detection
+                # preset for it (unless daemon.rep_detection_config is off), weight off only. Handled in
                 # its own task: this loop goes straight back to reading, so a WEIGHT OFF sent
                 # right after it is never held up by it.
                 _spawn_ws_side_task(_handle_set_exercise(websocket, data))

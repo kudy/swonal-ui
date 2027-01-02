@@ -1,11 +1,12 @@
-"""Which rep-detection preset the motor board gets for an exercise (opt-in, off by default).
+"""Which rep-detection preset the motor board gets for an exercise.
 
 Stock Tonal sends the board a rep-detection parameter set (message 0x0014) whenever the movement
 changes. Every movement gets the normal preset except three short-range ones (Resisted Calf
 Raise, Barbell Calf Raise, Shoulder Shrug), which stock's app picks by hard-coded movement id.
 This module does the same for swonal: the swonal catalog's equivalents by id or key, and an
 exercise without a key by its name. Nothing here talks to the board; MotorBridge sends
-the result only when ``daemon.rep_detection_config`` is on and the weight is off.
+the result unless ``daemon.rep_detection_config`` is off, only with the weight off, and the
+short-range one only in Standard mode.
 
 The preset also says where a rep starts (the start word): at the cable's minimum (-1, the cable
 retracted, the first motion pulls it out) or at its maximum (+1, the cable pulled out, the first
