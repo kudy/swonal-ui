@@ -65,8 +65,8 @@ class LiveReadings {
             }
         }
         speed = if (live) vbt.currentSpeedInS else Double.NaN
-        best = if (weightOn) nowBest else keptBest
-        drop = if (weightOn) nowDrop else keptDrop
+        best = if (weightOn && !live) Double.NaN else keptBest
+        drop = if (weightOn && !live) Double.NaN else keptDrop
         left = if (live) Units.cableSpeedInS(frame.leftCable) else Double.NaN
         right = if (live) Units.cableSpeedInS(frame.rightCable) else Double.NaN
         balance = if (live) vbt.symmetry.positionDelta else Double.NaN

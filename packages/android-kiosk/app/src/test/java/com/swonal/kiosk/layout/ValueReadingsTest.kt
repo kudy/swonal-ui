@@ -134,6 +134,8 @@ class ValueReadingsTest {
     fun `numbers cleared a moment before the weight reads off are not lost`() {
         set()
         set(vbt = VbtMetrics())
+        assertEquals("30.0", number(LayoutChannel.SPEED_BEST).text, "no dash in between")
+        assertEquals("12", number(LayoutChannel.SPEED_DROP).text)
         set(on = false, vbt = VbtMetrics())
         assertEquals("30.0", number(LayoutChannel.SPEED_BEST).text)
     }
