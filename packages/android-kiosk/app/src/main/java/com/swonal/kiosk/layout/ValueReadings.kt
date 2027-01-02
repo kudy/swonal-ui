@@ -6,12 +6,12 @@ import com.swonal.kiosk.model.TelemetryFrame
 import com.swonal.kiosk.model.Units
 import com.swonal.kiosk.model.VbtMetrics
 import java.util.Locale
-import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
  * The readings the channels take their values from, filled in place for every frame. NaN: there is none now, which is
- * never shown as 0. Speeds are as measured; [unit] is the lifter's, and [Units] converts where they are shown.
+ * never shown as 0. Speeds are in inches per second; [unit] is the lifter's, and [Units] converts where they are
+ * shown.
  *
  * A set's best and drop are its result, and [com.swonal.kiosk.model.VbtTracker] clears them as the weight goes off:
  * they are kept here until the weight is on again, or for another exercise or lifter.
@@ -53,8 +53,8 @@ class LiveReadings {
             forgetSet()
         }
         // Before the set has one there is no best, and before a first rep no drop from it.
-        val nowBest = if (live && vbt.peakSetVelocityCmSec > 0.0) vbt.peakSetVelocityCmSec else Double.NaN
-        val nowDrop = if (live && vbt.firstRepPeakCmSec > 0.0) vbt.velocityDropPct else Double.NaN
+        val nowBest = if (live && vbt.peakSetSpeedInS > 0.0) vbt.peakSetSpeedInS else Double.NaN
+        val nowDrop = if (live && vbt.firstRepPeak > 0.0) vbt.velocityDropPct else Double.NaN
         if (live) {
             if (frame.weightEnabled && !weightOn) forgetSet()
             weightOn = frame.weightEnabled
@@ -64,11 +64,11 @@ class LiveReadings {
                 if (!nowDrop.isNaN()) keptDrop = nowDrop
             }
         }
-        speed = if (live) vbt.currentVelocityCmSec else Double.NaN
+        speed = if (live) vbt.currentSpeedInS else Double.NaN
         best = if (weightOn) nowBest else keptBest
         drop = if (weightOn) nowDrop else keptDrop
-        left = if (live) abs(frame.leftCable.velocity) else Double.NaN
-        right = if (live) abs(frame.rightCable.velocity) else Double.NaN
+        left = if (live) Units.cableSpeedInS(frame.leftCable) else Double.NaN
+        right = if (live) Units.cableSpeedInS(frame.rightCable) else Double.NaN
         balance = if (live) vbt.symmetry.positionDelta else Double.NaN
         heart = heartRate?.bpm?.toDouble() ?: Double.NaN
         // The zones' last bound is 90% of the lifter's max.

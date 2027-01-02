@@ -14,8 +14,15 @@ import org.junit.jupiter.api.Test
 class ValueReadingsTest {
 
     private val readings = LiveReadings()
-    private val frame = TelemetryFrame(leftCable = CableData(velocity = -50.8), rightCable = CableData(velocity = 25.4))
-    private val vbt = VbtMetrics(currentVelocityCmSec = 38.1, peakSetVelocityCmSec = 76.2, firstRepPeakCmSec = 70.0, velocityDropPct = 12.4)
+    // The velocities are no real speeds, so none of them may show up.
+    private val frame = TelemetryFrame(
+        leftCable = CableData(velocity = -88.0, speedInS = 20.0),
+        rightCable = CableData(velocity = 44.0, speedInS = 10.0)
+    )
+    private val vbt = VbtMetrics(
+        currentVelocity = 66.0, peakSetVelocity = 132.0, firstRepPeak = 120.0,
+        currentSpeedInS = 15.0, peakSetSpeedInS = 30.0, velocityDropPct = 12.4
+    )
     private val heart = HeartRateLiveSnapshot(bpm = 142, zone = 3, zoneName = "Aerobic", userId = "a", updatedAt = "")
 
     private fun set(
@@ -54,6 +61,14 @@ class ValueReadingsTest {
     }
 
     @Test
+    fun `an older daemon sends no speed, so the arms show the estimate`() {
+        val older = TelemetryFrame(leftCable = CableData(velocity = -100.0), rightCable = CableData(velocity = 50.0))
+        readings.set(true, older, vbt, heart, "a", "curl", "LB")
+        assertEquals("20.0", number(LayoutChannel.LEFT_SPEED).text)
+        assertEquals("10.0", number(LayoutChannel.RIGHT_SPEED).text)
+    }
+
+    @Test
     fun `without a live reading there is a dash and an empty bar, not 0 and not the last number`() {
         set()
         val speed = number(LayoutChannel.SPEED)
@@ -84,7 +99,7 @@ class ValueReadingsTest {
 
     @Test
     fun `a moving arm before the set has a best is not an empty bar`() {
-        set(vbt = VbtMetrics(currentVelocityCmSec = 38.1))
+        set(vbt = VbtMetrics(currentSpeedInS = 15.0))
         assertEquals(listOf(1000, 500), bar(LayoutChannel.LEFT_SPEED, LayoutChannel.RIGHT_SPEED).fill.toList())
         assertEquals(1000, bar(LayoutChannel.SPEED).fill[0])
     }
@@ -153,10 +168,10 @@ class ValueReadingsTest {
     fun `each channel says what fills its bar, and both arms share it`() {
         set()
         assertEquals(500, bar(LayoutChannel.SPEED).fill[0])
-        // 50.8 and 25.4 of the best, 76.2: in one bar each, or in two of their own.
+        // 20 and 10 of the best, 30: in one bar each, or in two of their own.
         assertEquals(listOf(667, 333), bar(LayoutChannel.LEFT_SPEED, LayoutChannel.RIGHT_SPEED).fill.toList())
         assertEquals(333, bar(LayoutChannel.RIGHT_SPEED).fill[0])
-        set(vbt = vbt.copy(peakSetVelocityCmSec = 25.4))
+        set(vbt = vbt.copy(peakSetSpeedInS = 10.0))
         // An arm faster than the best average is the full length, so the two still compare.
         assertEquals(listOf(1000, 500), bar(LayoutChannel.LEFT_SPEED, LayoutChannel.RIGHT_SPEED).fill.toList())
         assertEquals(500, bar(LayoutChannel.RIGHT_SPEED).fill[0])
@@ -174,10 +189,10 @@ class ValueReadingsTest {
         assertTrue(speed.update(readings))
         assertEquals("Velocity · in/s", speed.label)
         val text = speed.text
-        set(vbt = vbt.copy(currentVelocityCmSec = 38.11))
+        set(vbt = vbt.copy(currentSpeedInS = 15.004))
         assertFalse(speed.update(readings))
         assertTrue(text === speed.text)
-        set(vbt = vbt.copy(currentVelocityCmSec = 99999.0))
+        set(vbt = vbt.copy(currentSpeedInS = 99999.0))
         speed.update(readings)
         assertEquals("999.9", speed.text)
     }
