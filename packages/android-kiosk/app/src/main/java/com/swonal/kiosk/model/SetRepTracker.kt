@@ -17,7 +17,8 @@ package com.swonal.kiosk.model
  * - The board counts nothing for an engagement's first rep until the top of the second, so a rep seen
  *   in the cables ([FirstRepDetector], [onFrame]'s `firstRep`) stands in as 1 until the board counts.
  *   The board's count then replaces it, never adds to it. It never replaces a held count: that waits
- *   for the board. A −1 that reaches that rep, with no +1 on top of it, takes the rep itself back
+ *   for the board, except a Free Lift count at another load, which is saved first ([replaced]); a −1
+ *   then leaves 0, not the replaced reps. A −1 that reaches that rep, with no +1 on top of it, takes the rep itself back
  *   ([adjust]): no correction is left to come off the board's count.
  * - A later engagement that counts reps again replaces it: the latest engagement wins. Counts are
  *   not added up across a re-grip, and the highest count is not kept.
@@ -337,7 +338,7 @@ class SetRepTracker {
     private fun takeBackProvisional() {
         val before = beforeProvisional ?: return
         // A paused set keeps the correction it went on with; a new count starts with none
-        if (adjustment > if (carriedReps > 0) before.adjustment else 0) return
+        if (adjustment > if (pausedReps > 0) before.adjustment else 0) return
         countedReps = before.countedReps
         heldAcrossRelease = before.heldAcrossRelease
         carriedReps = before.carriedReps

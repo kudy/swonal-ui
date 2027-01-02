@@ -629,6 +629,20 @@ class SetRepTrackerTest {
     }
 
     @Test
+    fun `a paused set of reps added by hand only keeps them all when it is taken back`() {
+        val t = SetRepTracker()
+        fun frame(board: Int, on: Boolean = true, firstRep: Boolean = false) =
+            t.onFrame(board, "k", on, Int.MAX_VALUE, 30.0, firstRep = firstRep)
+        frame(0)
+        repeat(3) { t.adjust(1) }
+        frame(0, on = false)
+        assertEquals(4, frame(0, firstRep = true))
+        assertTrue(t.adjust(-1))
+        assertEquals(3, frame(0))
+        assertEquals(5, frame(2))
+    }
+
+    @Test
     fun `a board count in the frame that reads off does not repeat a logged rep`() {
         for ((board, left) in listOf(2 to 1, 1 to 0)) {
             val t = SetRepTracker()

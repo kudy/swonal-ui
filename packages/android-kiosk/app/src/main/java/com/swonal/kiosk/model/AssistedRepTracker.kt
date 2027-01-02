@@ -71,13 +71,26 @@ class AssistedRepTracker {
         return drop
     }
 
+    /**
+     * After a -1: if it took back the rep seen in the cables, [SetRepTracker] holds the count before it again (an older
+     * [setCountId]), so what that count held comes back. At once: the next frame's count can take the newer id again.
+     */
+    fun restoreTo(setGeneration: Long, setCountId: Long, countedReps: Int) {
+        if (setGeneration != generation || setCountId >= countId) return
+        countId = setCountId
+        lighterReps = lighterRepsBefore
+        lighterVolumeLb = lighterVolumeBefore
+        lighterAssist = lighterAssistBefore
+        pausedLighterReps = pausedLighterBefore
+        lastCounted = countedReps
+    }
+
     /** One live frame (never a cached replay), with [SetRepTracker]'s values after it took the frame; [nowMs] monotonic. */
     fun onFrame(
         weightOn: Boolean, linkLost: Boolean, targetLb: Double, mode: String, baseLb: Double?, spottedLb: Double?,
         countedReps: Int, setGeneration: Long, setCountId: Long, nowMs: Long, carriedReps: Int = 0
     ) {
-        // A -1 took back the rep seen in the cables: the count before it is held again, not a new one
-        val restored = setGeneration == generation && setCountId < countId
+        restoreTo(setGeneration, setCountId, countedReps)
         // A paused set counting on: the reps held from before the pause, and the lighter ones among them, stay
         val continued = setGeneration == generation && setCountId > countId && carriedReps > 0
         // A new set or a new count (a later engagement's first rep, or the count after a 0, replaces the held one): nothing held. A count
@@ -85,24 +98,17 @@ class AssistedRepTracker {
         if (setGeneration != generation || setCountId != countId) {
             generation = setGeneration
             countId = setCountId
-            if (restored) {
-                lighterReps = lighterRepsBefore
-                lighterVolumeLb = lighterVolumeBefore
-                lighterAssist = lighterAssistBefore
-                pausedLighterReps = pausedLighterBefore
-            } else {
-                lighterRepsBefore = lighterReps
-                lighterVolumeBefore = lighterVolumeLb
-                lighterAssistBefore = lighterAssist
-                pausedLighterBefore = pausedLighterReps
-                if (!continued) {
-                    lighterReps = 0
-                    lighterVolumeLb = 0.0
-                    lighterAssist = null
-                }
-                pausedLighterReps = lighterReps
+            lighterRepsBefore = lighterReps
+            lighterVolumeBefore = lighterVolumeLb
+            lighterAssistBefore = lighterAssist
+            pausedLighterBefore = pausedLighterReps
+            if (!continued) {
+                lighterReps = 0
+                lighterVolumeLb = 0.0
+                lighterAssist = null
             }
-            lastCounted = if (restored) countedReps else if (continued) carriedReps else 0
+            pausedLighterReps = lighterReps
+            lastCounted = if (continued) carriedReps else 0
         }
         val assist = ModeCombos.assistPart(mode)
         frameAssist = assist

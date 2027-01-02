@@ -4244,6 +4244,7 @@ class SwonalRepository(
             syncSetRepKey(_uiStateFlow.value)
             if (releaseLogPendingLocked()) return false
             if (!setRepTracker.adjust(delta)) return false
+            assistedRepTracker.restoreTo(setRepTracker.generation, setRepTracker.countId, setRepTracker.countedReps)
             // A −1 past the full reps takes a lighter one for good (a +1 is full); a mid-lift log's share drops with it
             val dropped = if (delta < 0) assistedRepTracker.trimTo(setRepTracker.generation, setRepTracker.setReps) else 0
             if (setRepTracker.generation == consumedRepsGeneration) consumedLighterReps -= dropped
@@ -4251,7 +4252,9 @@ class SwonalRepository(
             // the board counted nothing for is remembered at release, as a counted one): not a held
             // count from an earlier engagement, which a re-grip that counted nothing doesn't own.
             // Only a note for remembered settings; nothing goes to the motor.
-            if (prevWeightEnabled && !setRepTracker.heldFromEarlierEngagement) repsCountedThisLift = true
+            // Also undone by a -1 back to such a count (the rep seen in the cables taken back).
+            if (setRepTracker.heldFromEarlierEngagement) repsCountedThisLift = false
+            else if (prevWeightEnabled) repsCountedThisLift = true
             publishSetRepsLocked()
             if (autoCompleteTimer.countdown != null) interruptAutoComplete()
             return true
