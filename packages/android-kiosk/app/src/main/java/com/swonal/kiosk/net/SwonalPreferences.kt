@@ -424,6 +424,11 @@ class SwonalPreferences(context: Context) {
         prefs.edit().apply { if (json == null) remove(key) else putString(key, json) }.apply()
     }
 
+    /** This kiosk's workout screen layout, by id ([com.swonal.kiosk.model.WorkoutScreenStyle]). Not synced. */
+    var workoutScreenLayoutId: String
+        get() = com.swonal.kiosk.model.WorkoutScreenStyle.of(prefs.getString(KEY_WORKOUT_SCREEN_LAYOUT, null)).id
+        set(value) = prefs.edit().putString(KEY_WORKOUT_SCREEN_LAYOUT, value).apply()
+
     @Synchronized
     fun clearCredentials() {
         syncGeneration++
@@ -572,6 +577,14 @@ class SwonalPreferences(context: Context) {
             .apply()
     }
 
+    /** The lifter tapped Disconnect: no automatic reconnect until they connect by hand again. */
+    fun isHeartRateDisconnectedByUser(userId: String): Boolean =
+        prefs.getBoolean("$KEY_HR_DISCONNECTED_PREFIX$userId", false)
+
+    fun setHeartRateDisconnectedByUser(userId: String, disconnected: Boolean) {
+        prefs.edit().putBoolean("$KEY_HR_DISCONNECTED_PREFIX$userId", disconnected).apply()
+    }
+
     fun clearHeartRateSensor(userId: String) {
         prefs.edit()
             .remove("$KEY_HR_SENSOR_ADDR_PREFIX$userId")
@@ -663,11 +676,13 @@ class SwonalPreferences(context: Context) {
         private const val KEY_HR_ZONES_PREFIX = "hr_zones_"
         private const val KEY_HR_SENSOR_ADDR_PREFIX = "hr_sensor_addr_"
         private const val KEY_HR_SENSOR_NAME_PREFIX = "hr_sensor_name_"
+        private const val KEY_HR_DISCONNECTED_PREFIX = "hr_disconnected_"
         private const val KEY_THEME_PACK_PREFIX = "theme_pack_"
         private const val KEY_SILENT_MODE_PREFIX = "silent_mode:"
         private const val KEY_EXPERIMENTAL_MODES_ENABLED = "experimental_modes_enabled"
         private const val KEY_EXPERIMENTAL_MODES_SYNC_PENDING = "experimental_modes_sync_pending"
         private const val KEY_WORKOUT_LAYOUT_PREFIX = "workout_screen_prefs_"
+        private const val KEY_WORKOUT_SCREEN_LAYOUT = "workout_screen_layout"
 
         fun normalizeBaseUrl(raw: String, fallback: String = DEFAULT_SERVER_URL): String {
             val trimmed = raw.trim().removeSuffix("/")

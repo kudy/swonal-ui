@@ -1352,6 +1352,9 @@ class SwonalRepository(
      */
     private val _setRepCountFlow = MutableStateFlow(0)
     val setRepCountFlow: StateFlow<Int> = _setRepCountFlow.asStateFlow()
+    private val _cableScaleFlow = MutableStateFlow(CableScale.ARM)
+    /** What the cable bars' bottom and top stand for ([CableRangeModel]); display only. */
+    val cableScaleFlow: StateFlow<CableScale> = _cableScaleFlow.asStateFlow()
 
     /**
      * The lifter's +1 / −1 correction included in [setRepCountFlow] ([SetRepTracker.adjustment]),
@@ -1436,7 +1439,12 @@ class SwonalRepository(
     private val telemetryLock = Any()
     private val vbtTracker = VbtTracker()
     private val setRepTracker = SetRepTracker()
+    private val cableRange = CableRangeModel()
     private val assistedRepTracker = AssistedRepTracker()
+    /** The "Rep bars" card's per-rep power. Under [telemetryLock], like the trackers it follows. */
+    private val repBars = com.swonal.kiosk.model.RepBarsModel()
+    private val _repBarsFlow = MutableStateFlow(com.swonal.kiosk.model.RepBarsState.EMPTY)
+    val repBarsFlow: StateFlow<com.swonal.kiosk.model.RepBarsState> = _repBarsFlow.asStateFlow()
     private val firstRepDetector = FirstRepDetector()
     /** Tests: the clock [assistedRepTracker] and [firstRepDetector] read instead of each frame's arrival time. */
     @Volatile internal var assistedRepClockForTest: (() -> Long)? = null
@@ -1856,6 +1864,9 @@ class SwonalRepository(
      * [LOG_SET_WAIT_MS]); the automatic logs (release, Auto-Complete timer) skip when it is held.
      */
     private val logSetMutex = Mutex()
+
+    /** Whether a set is being logged right now; only read, so the screen isn't rebuilt around it. */
+    val isSetLogRunning: Boolean get() = logSetMutex.isLocked
     /** The awards a logged set earned, checked and celebrated after [logSetMutex] is released. */
     internal val awardCelebrations = AwardCelebrations.of(localDb, scope, uiStateFlow) {
         // An older card's award sound still waiting must not follow this card on screen.
@@ -2087,6 +2098,10 @@ class SwonalRepository(
      */
     @Volatile
     private var engageBlockedWhileAsleep = false
+    private val _asleepFlow = MutableStateFlow(false)
+
+    /** True while Sleep blanks the screen (kiosk engaging refused); false again on wake. */
+    val asleepFlow: StateFlow<Boolean> = _asleepFlow.asStateFlow()
     private val autoSelectedLibrespot = AtomicBoolean(false)
 
     private val serverSocketLock = Any()
@@ -3234,7 +3249,7 @@ class SwonalRepository(
                 } else {
                     lastServerLiveFrame = msg.frame
                     handleTelemetryFrame(msg.frame, TelemetrySource.SERVER, fromPairedKiosk = msg.fromPairedKiosk) {
-                        noteServerDaemonAccessory(msg.frame)
+                        noteServerDaemonAccessory(msg.frame, msg.fromPairedKiosk)
                     }
                 }
             }
@@ -3636,10 +3651,23 @@ class SwonalRepository(
                     setRepTracker.generation, setRepTracker.countId, frameAtMs,
                     setRepTracker.carriedReps
                 )
+                if (sourceSwitched) repBars.restart()
+                repBars.onSample(
+                    if (clock == null) arrivedAtMs else clock(), frame.weightEnabled,
+                    frame.snapshot || frame.linkLost || frame.startPointMoved, frame.appliedResistanceLb,
+                    frame.leftCable.position, frame.rightCable.position
+                )
             }
             // The count and the lifter's correction in it together (a later engagement's first rep
             // clears the correction, SetRepTracker.onFrame): never a new count with an old "· 3 ADDED".
             publishSetRepsLocked()
+            if (live) {
+                cableRange.onFrame(
+                    frame.weightEnabled && !frame.linkLost, frame.leftCable.position, frame.rightCable.position,
+                    setRepTracker.generation, arrivedAtMs
+                )
+                _cableScaleFlow.value = cableRange.scale
+            }
             if (frame.weightEnabled) weightOnFramesSeen.incrementAndGet()
             _telemetryFlow.value = frame
             // The daemon's own mode is shown now, not a pick no link carried.
@@ -4607,6 +4635,14 @@ class SwonalRepository(
         if (shown.fullReps != full || shown.lighterReps != lighter || shown.assist != assist || shown.slot != slot) {
             _lighterRepsFlow.value = AssistedRepTracker.Shown(full, lighter, assist, slot)
         }
+        val ui = _uiStateFlow.value
+        repBars.sync(
+            setRepTracker.setReps, setRepTracker.countedReps, setRepTracker.generation, setRepTracker.countId,
+            lighter, assist, ui.currentStep, setRepTracker.carriedReps, setRepTracker.pausedReps,
+            SidesLabel.sidesOf(ui.activeExercise) == ExerciseFields.SIDES_ALTERNATING &&
+                ui.activeAccessory.equals(Accessories.HANDLES, ignoreCase = true)
+        )
+        _repBarsFlow.value = repBars.state()
     }
 
     /** Whether [claim] still names the current set: same generation, and the same workout. */
@@ -4961,6 +4997,17 @@ class SwonalRepository(
         // A frame stamped on another thread just after nowMs was read reads as negative age: live.
         val lastFrameAtMs = lastLiveFrameAtMs
         return lastFrameAtMs > 0L && nowMs - lastFrameAtMs > TELEMETRY_LIVE_MS
+    }
+
+    /**
+     * Whether the arm positions shown are live: a telemetry frame within [TELEMETRY_LIVE_MS], from this Tonal's daemon
+     * when it has one ([localDaemonExpected]), else from the server. Unlike [isMotorSoftwareUnreachable] there is no
+     * startup grace: no frame yet means no reading. For what the screen shows only, never for the motor.
+     */
+    fun armReadingsLive(): Boolean {
+        if (localDaemonExpected()) return localDaemon.isLastTelemetryFresh(TELEMETRY_LIVE_MS)
+        val lastFrameAtMs = lastLiveFrameAtMs
+        return lastFrameAtMs > 0L && monotonicNowMs() - lastFrameAtMs <= TELEMETRY_LIVE_MS
     }
 
     /**
@@ -5374,6 +5421,7 @@ class SwonalRepository(
 
     fun setEngageBlockedWhileAsleep(blocked: Boolean) {
         engageBlockedWhileAsleep = blocked
+        _asleepFlow.value = blocked
     }
 
     fun isEngageBlockedForPowerAction(): Boolean {
@@ -9191,8 +9239,18 @@ class SwonalRepository(
      * send or follow another client's change ([MotorAccessoryGate.noteReported]). Re-sending rather than re-resolving keeps an
      * attachment picked by hand. Before this Kiosk has told the motor anything,
      * [syncMotorAccessoryAfterHydration] does the first send.
+     *
+     * With a daemon on this Tonal ([localDaemonExpected]), a frame the server relayed from a paired
+     * kiosk ([fromPairedKiosk]) is this Kiosk's own sent back late, or another Tonal's. Either way it
+     * settles and changes nothing here: the local link already reported what this motor has, and the
+     * echo of a daemon restart would read as another client picking HANDLES and drop the bar that is
+     * held until the motor board is back.
      */
-    private fun noteServerDaemonAccessory(frame: TelemetryFrame) {
+    private fun noteServerDaemonAccessory(frame: TelemetryFrame, fromPairedKiosk: Boolean) {
+        if (fromPairedKiosk && localDaemonExpected()) {
+            serverLastSeenAccessory = frame.accessory
+            return
+        }
         val first = checkServerDaemonAccessory
         if (first) {
             checkServerDaemonAccessory = false
@@ -15104,7 +15162,7 @@ class SwonalRepository(
                     exerciseName = ui.activeExercise?.name,
                     currentWeightLb = telemetry.targetWeightLb,
                     repCount = telemetry.repCount,
-                    meanVelocity = vbt.currentVelocityCmSec,
+                    meanVelocity = Units.convertVelocity(vbt.currentSpeedInS, "KG"),
                     velocityDropPct = vbt.velocityDropPct,
                     weightLimits = limits,
                     barTotal = ui.activeBarMove

@@ -90,10 +90,10 @@ class SafetySpineFontsTest {
         assertEquals(
             listOf(
                 "SwonalFonts.monoExtraBold(context)", "SwonalFonts.interExtraBold(context)", "SwonalFonts.interBlack(context)",
-                "SwonalFonts.interExtraBold(context)"
+                "SwonalFonts.interExtraBold(context)", "SwonalFonts.interBlack(context)"
             ),
             faces,
-            "weight number, unit label, WEIGHT ON / OFF pill, the off-Tonal motor line"
+            "weight number, unit label, WEIGHT ON / OFF pill, the off-Tonal motor line, the side note"
         )
         assertFalse(dial.contains("SwonalFonts.sans"), "the dial must not use the pack's font")
         assertFalse(dial.contains("activeFamily") || dial.contains("ThemeFontFamily") || dial.contains("fontFamily"))
@@ -216,7 +216,13 @@ class SafetySpineFontsTest {
     @Test
     fun `a pack's font and corners reach the screens only through the weight-off gate`() {
         val activity = source("ui/MainActivity.kt")
-        assertFalse(activity.contains("recreate()"))
+        // The one recreate() (a newly picked workout screen layout) is itself held for the confirmed-off signal,
+        // and the new activity takes the same ThemeStyleGate.shown.
+        assertEquals(1, Regex("""\brecreate\(\)""").findAll(activity).count())
+        val rebuild = body(activity, "rebuildForScreenLayout")
+        assertTrue("weightConfirmedOff = repo.workoutScreenMayChange()" in rebuild)
+        assertTrue("rebuildQuietTime.isOver(conditions.allowsRebuild, " in rebuild)
+        assertTrue("if (screenRebuildStarted) recreate()" in rebuild)
         // applyUiFonts runs at start and from renderThemePalette, nowhere else.
         assertEquals(setOf("applyTypographyAndClipping", "renderThemePalette"), applyUiFontsCallers(activity))
         assertTrue(body(activity, "applyTypographyAndClipping").contains("applyUiFonts(ThemeStyleGate.shown.fontFamily)"))
