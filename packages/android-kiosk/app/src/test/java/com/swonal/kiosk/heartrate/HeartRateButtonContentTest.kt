@@ -52,8 +52,8 @@ class HeartRateButtonContentTest {
     @Test
     fun `only a failure flags the monitor, never a plain disconnect`() {
         val monitor = File("src/main/java/com/swonal/kiosk/heartrate/BleHeartRateMonitor.kt").readText()
-        assertTrue("fun disconnect() = release(IDLE_HEART_RATE_MESSAGE, failed = false)" in monitor)
-        assertTrue("private fun fail(message: String) = release(message, failed = true)" in monitor)
+        assertTrue("fun disconnect(byUser: Boolean = false) = release(IDLE_HEART_RATE_MESSAGE, failed = false, byUser = byUser)" in monitor)
+        assertTrue("private fun fail(message: String) = release(message, failed = true, byUser = false)" in monitor)
         assertTrue("disconnect(\"" !in monitor, "an error path uses disconnect() instead of fail()")
     }
 
