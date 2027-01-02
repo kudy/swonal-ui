@@ -3653,7 +3653,7 @@ class SwonalRepository(
                 )
                 if (sourceSwitched) repBars.restart()
                 repBars.onSample(
-                    if (clock == null) arrivedAtMs else clock(), frame.weightEnabled,
+                    frameAtMs, frame.weightEnabled,
                     frame.snapshot || frame.linkLost || frame.startPointMoved, frame.appliedResistanceLb,
                     frame.leftCable.position, frame.rightCable.position
                 )
