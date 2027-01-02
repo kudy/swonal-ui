@@ -180,16 +180,12 @@ class CompanionWorkInNextStepTest {
         awaitTrue("setup") { repo.uiStateFlow.value.restIsSetup }
         repo.addRestSeconds(15)
         assertTrue(repo.uiStateFlow.value.restIsSetup, "made longer")
-        repo.toggleRestPause()
-        repo.toggleRestPause()
-        assertTrue(repo.uiStateFlow.value.restIsSetup, "paused and gone on")
         repo.addRestSeconds(-5)
         repo.skipRestTimer()
         repo.addRestSeconds(60)
-        repo.noteCompanionSetup("another workout")
         assertTrue(repo.uiStateFlow.value.run { sessionState.restTimerEndsAt != null && !restIsSetup }, "a rest of its own")
         repo.skipRestTimer()
-        repo.addRestSeconds(60, companionSetup = true)
+        repo.addRestSeconds(60, isSetup = true)
         assertTrue(repo.uiStateFlow.value.restIsSetup, "a phone's setup after its pause")
         postSet(sessionId, BENCH, null, ""","blockIndex":1,"stepIndex":1,"restSeconds":60""")
         awaitTrue("an ordinary rest") { repo.uiStateFlow.value.run { sessionState.restTimerEndsAt != null && !restIsSetup } }

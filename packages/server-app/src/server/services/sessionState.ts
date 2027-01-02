@@ -45,6 +45,8 @@ export interface SharedSessionState {
   activeExerciseId: string | null;
   queuedWorkout: QueuedWorkoutPayload | null;
   restTimerEndsAt: number | null;
+  /** Whether that countdown is a block's setup time rather than rest; null without one. */
+  restIsSetup: boolean | null;
 }
 
 class SessionCoordinator extends EventEmitter {
@@ -61,6 +63,7 @@ class SessionCoordinator extends EventEmitter {
     activeExerciseId: null,
     queuedWorkout: null,
     restTimerEndsAt: null,
+    restIsSetup: null,
   };
 
   /**
@@ -220,6 +223,7 @@ class SessionCoordinator extends EventEmitter {
     this.state.activeSessionId = null;
     this.state.activeExerciseId = null;
     this.state.restTimerEndsAt = null;
+    this.state.restIsSetup = null;
     this.emit('state_changed', this.getState());
     return true;
   }
@@ -229,13 +233,14 @@ class SessionCoordinator extends EventEmitter {
    * meanwhile because a sync deleted it: a request that logged the set before the deletion must not
    * publish a timer for a workout that no longer owns the session state.
    */
-  setRestTimerFor(sessionId: string, endsAt: number): SharedSessionState {
+  setRestTimerFor(sessionId: string, endsAt: number, isSetup = false): SharedSessionState {
     if (this.endedSessionIds.has(sessionId)) return this.getState();
-    return this.setRestTimer(endsAt);
+    return this.setRestTimer(endsAt, isSetup);
   }
 
-  setRestTimer(endsAt: number | null): SharedSessionState {
+  setRestTimer(endsAt: number | null, isSetup = false): SharedSessionState {
     this.state.restTimerEndsAt = endsAt;
+    this.state.restIsSetup = endsAt === null ? null : isSetup;
     this.emit('state_changed', this.getState());
     return this.getState();
   }

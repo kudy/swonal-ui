@@ -2,6 +2,7 @@ package com.swonal.kiosk.net
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.sqlite.execSQL
 import com.swonal.kiosk.model.AutoAdjust
 import com.swonal.kiosk.model.OffTonal
 import com.swonal.kiosk.model.SwonalJson
@@ -814,6 +815,43 @@ class OffTonalStepTest {
         repo.handleLocalTelemetryFrame(com.swonal.kiosk.model.TelemetryFrame(weightEnabled = false, targetWeightLb = 45.0, repCount = 10))
         streaming.set(true)
         awaitTrue("the release auto-logs the bench set") { runBlocking { setsLogged().size } == 1 }
+    }
+
+    @Test
+    fun `an off-Tonal set that couldn't be saved leaves the next set's break running`() = withRepo {
+        startRoutine("Bench Press" to 45.0, "Dumbbell Curl" to 40.0, "Bench Press" to 45.0, "Bench Press" to 45.0, targetReps = 4)
+        suspend fun lift() {
+            streaming.set(false)
+            delay(100)
+            fun frame(on: Boolean, reps: Int) = repo.handleLocalTelemetryFrame(
+                com.swonal.kiosk.model.TelemetryFrame(weightEnabled = on, targetWeightLb = 45.0, repCount = reps)
+            )
+            for (reps in 0..4) frame(on = true, reps = reps)
+            frame(on = false, reps = 0)
+            streaming.set(true)
+        }
+        suspend fun tryCurl() {
+            effects.clear()
+            repo.logCompletedSet()
+            awaitTrue("prompt") { effects.any { it is KioskEffect.ConfirmReps } }
+            repo.confirmRepCount(10, effects.filterIsInstance<KioskEffect.ConfirmReps>().single().promptId, weightLb = 35.0)
+        }
+        lift()
+        awaitTrue("on to the curl") { repo.uiStateFlow.value.currentStepIdx == 1 }
+        delay(1_200)
+        repo.localDb.withDb {
+            it.execSQL("CREATE TRIGGER fail_log BEFORE INSERT ON set_logs BEGIN SELECT RAISE(ABORT, 'disk I/O error'); END")
+        }
+        messages.clear()
+        tryCurl()
+        awaitTrue("the save fails") { messages.isNotEmpty() }
+        repo.localDb.withDb { it.execSQL("DROP TRIGGER fail_log") }
+        repo.stepRoutine(1)
+        awaitTrue("skipped to the bench") { repo.uiStateFlow.value.currentStepIdx == 2 }
+        lift()
+        awaitTrue("the bench set is saved") { runBlocking { setsLogged().size } == 2 }
+        val breakSec = setsLogged().maxByOrNull { it.timestamp }!!.timing?.breakSec
+        assertTrue((breakSec ?: 0.0) >= 1.2, "since the first set, not the failed log: $breakSec")
     }
 
     @Test

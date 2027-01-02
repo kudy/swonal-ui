@@ -1591,7 +1591,7 @@ export function useSwonalState() {
   // Until both arrive, the previous socket's timer and weight are stale.
   const [restSnapshotReady, setRestSnapshotReady] = useState(false);
   const pauseKey = JSON.stringify(['swonal-rest', sessionState.activeSessionId, activeUser?.id]);
-  const [pause, setPause] = useState<{ key: string; seconds: number }>();
+  const [pause, setPause] = useState<{ key: string; seconds: number; setup: boolean }>();
   const pausedRest = pause?.key === pauseKey && !sessionState.restTimerEndsAt && !telemetry.weight_enabled
     ? pause.seconds : 0;
   useEffect(() => {
@@ -1602,21 +1602,26 @@ export function useSwonalState() {
       return;
     }
     try {
-      const seconds = Number(sessionStorage.getItem(pauseKey));
-      if (seconds > 0 && seconds <= 3600) setPause({ key: pauseKey, seconds });
+      const [stored, kind] = (sessionStorage.getItem(pauseKey) ?? '').split(' ');
+      const seconds = Number(stored);
+      if (seconds > 0 && seconds <= 3600) setPause({ key: pauseKey, seconds, setup: kind === 'setup' });
     } catch { /* memory only */ }
   }, [pauseKey, wsConnected, restSnapshotReady, sessionState.restTimerEndsAt, telemetry.weight_enabled]);
-  function rememberRest(seconds: number) {
-    setPause(seconds ? { key: pauseKey, seconds } : undefined);
+  function rememberRest(seconds: number, setup = false) {
+    setPause(seconds ? { key: pauseKey, seconds, setup } : undefined);
     try {
-      if (seconds) sessionStorage.setItem(pauseKey, String(seconds));
+      if (seconds) sessionStorage.setItem(pauseKey, setup ? `${seconds} setup` : String(seconds));
       else sessionStorage.removeItem(pauseKey);
     } catch { /* memory only */ }
   }
 
+  // The countdown's own kind, whichever step is shown since. An older host doesn't say: then by the step.
+  const restIsSetup = pausedRest
+    ? pause?.setup === true
+    : sessionState.restIsSetup ?? (routineSteps[currentStepIdx]?.setupSeconds ?? 0) > 0;
   // Setup time waits for the lifter, and with the weight on the set has begun: nothing counts them in
   const noCountInRef = useRef(false);
-  noCountInRef.current = (routineSteps[currentStepIdx]?.setupSeconds ?? 0) > 0 || telemetry.weight_enabled;
+  noCountInRef.current = restIsSetup || telemetry.weight_enabled;
 
   // Live Rest Timer ticker + 3-2-1 audio cue
   useEffect(() => {
@@ -3532,10 +3537,11 @@ export function useSwonalState() {
     currentStepIdx,
     restSecondsRemaining: pausedRest || restSecondsRemaining,
     pausedRest,
+    restIsSetup,
     toggleRestPause: () => {
       if (pausedRest) {
-        if (sendWs({ type: 'start_rest_timer', seconds: pausedRest, ...(currentStep?.setupSeconds ? { restIsSetup: true } : {}) })) rememberRest(0);
-      } else if (restSecondsRemaining && sendWs({ type: 'skip_rest_timer' })) rememberRest(restSecondsRemaining);
+        if (sendWs({ type: 'start_rest_timer', seconds: pausedRest, ...(restIsSetup ? { restIsSetup: true } : {}) })) rememberRest(0);
+      } else if (restSecondsRemaining && sendWs({ type: 'skip_rest_timer' })) rememberRest(restSecondsRemaining, restIsSetup);
     },
     /** Free Lift on a one-side move: the side the next set is for (1 or 2); null otherwise. */
     freeLiftSide: currentStep ? null : freeLiftSetSide(activeExercise, freeLiftSide),
@@ -3597,7 +3603,8 @@ export function useSwonalState() {
     skipRestTimer: () => { rememberRest(0); return sendWs({ type: 'skip_rest_timer' }); },
     skipRest: () => { rememberRest(0); return sendWs({ type: 'skip_rest_timer' }); },
     extendRestTimer: (sec = 15) =>
-      pausedRest ? rememberRest(Math.min(3600, pausedRest + sec)) : sendWs({ type: 'start_rest_timer', seconds: restSecondsRemaining + sec }),
+      pausedRest ? rememberRest(Math.min(3600, pausedRest + sec), restIsSetup)
+        : sendWs({ type: 'start_rest_timer', seconds: restSecondsRemaining + sec, ...(restSecondsRemaining && restIsSetup ? { restIsSetup: true } : {}) }),
     toggleMusicPlay,
     nextTrack,
     previousTrack,

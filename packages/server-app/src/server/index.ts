@@ -1158,7 +1158,8 @@ export async function createSwonalServer(
           sessionCoordinator.setRestTimer(null);
         } else if (type === 'start_rest_timer') {
           const sec = Number(msg.seconds ?? 60);
-          sessionCoordinator.setRestTimer(Date.now() + sec * 1000);
+          // `setup` starts a routine's first setup, `restIsSetup` goes on with one
+          sessionCoordinator.setRestTimer(Date.now() + sec * 1000, msg.setup === true || msg.restIsSetup === true);
         } else if (type === 'clear_queued_workout') {
           // A kiosk clearing the workout it just started names it, so a workout queued since stays
           // queued. With no queuedAt (a user's dismiss, an older client) whatever is queued is cleared.

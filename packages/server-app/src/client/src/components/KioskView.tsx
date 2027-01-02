@@ -235,7 +235,7 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
     dismissWorkoutSummary,
     skipRestTimer,
     skipRest,
-    extendRestTimer, pausedRest, toggleRestPause,
+    extendRestTimer, pausedRest, restIsSetup, toggleRestPause,
     toggleMusicPlay,
     nextTrack,
     previousTrack,
@@ -2048,7 +2048,7 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
             >
               <div>
                 <p className="text-xs uppercase tracking-widest font-bold opacity-70">
-                  {switchSidesHint(currentStep, restSecondsRemaining, telemetry.weight_enabled) ?? (currentStep?.setupSeconds ? 'Setup Time' : 'Rest Timer')}
+                  {switchSidesHint(currentStep, restSecondsRemaining, telemetry.weight_enabled) ?? (restIsSetup ? 'Setup Time' : 'Rest Timer')}
                 </p>
                 <p
                   className="font-mono tabular-nums text-4xl font-black"

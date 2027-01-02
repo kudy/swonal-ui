@@ -262,7 +262,7 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
     setGeneration,
     skipRestTimer,
     skipRest,
-    extendRestTimer, pausedRest, toggleRestPause,
+    extendRestTimer, pausedRest, restIsSetup, toggleRestPause,
     toggleMusicPlay,
     nextTrack,
     previousTrack,
@@ -2431,7 +2431,7 @@ export const CompanionView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }
                 {restSecondsRemaining > 0 && (
                   <div className="elevated-pill rounded-2xl p-3 flex items-center justify-between">
                     <div>
-                      <p className="text-[11px] uppercase font-bold opacity-65">{currentStep?.setupSeconds ? 'Setup Time' : 'Rest Countdown'}</p>
+                      <p className="text-[11px] uppercase font-bold opacity-65">{restIsSetup ? 'Setup Time' : 'Rest Countdown'}</p>
                       <p
                         className="font-mono tabular-nums text-2xl font-black"
                         style={{ color: 'var(--accent-ink)' }}

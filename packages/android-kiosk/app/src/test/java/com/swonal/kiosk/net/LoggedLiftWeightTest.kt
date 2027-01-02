@@ -2,6 +2,8 @@ package com.swonal.kiosk.net
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.swonal.kiosk.model.SharedSessionState
+import com.swonal.kiosk.model.RoutineStep
 import com.swonal.kiosk.model.ExercisePref
 import com.swonal.kiosk.model.SetTiming
 import com.swonal.kiosk.model.SwonalJson
@@ -21,6 +23,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.double
 import kotlinx.serialization.json.int
@@ -270,12 +273,10 @@ class LoggedLiftWeightTest {
                 )
             )
         )
-        awaitTrue("setup counts down") { restLeft() in 80..90 }
-        assertTrue(repo.uiStateFlow.value.restIsSetup)
+        awaitTrue("setup counts down") { restLeft() in 80..90 && repo.uiStateFlow.value.restIsSetup }
         repo.skipRestTimer()
         liftAndRelease(50.0, reps = 4)
-        awaitTrue("next block's setup") { restLeft() in 110..120 }
-        assertTrue(repo.uiStateFlow.value.restIsSetup)
+        awaitTrue("next block's setup") { restLeft() in 110..120 && repo.localEngine.getSessionState().restIsSetup == true }
         val stored = runBlocking { repo.localEngine.db.getRecentSetLogsForExercise("u-alex", BENCH, 1) }.single()
         assertEquals(SetTiming.SETUP, stored.timing?.breakKind)
         assertEquals(90, stored.timing?.plannedBreakSec)
@@ -364,6 +365,37 @@ class LoggedLiftWeightTest {
         repo.startCompanionSetup(90)
         Thread.sleep(300)
         assertTrue(restLeft() <= 0)
+    }
+
+    @Test
+    fun `a countdown stays setup or rest whichever step is shown`() {
+        val item = WorkoutBlockItem(BENCH, sets = 2, targetReps = 4, targetWeightLb = 50.0)
+        repo.startWorkoutTemplate(
+            WorkoutTemplate(
+                id = "t-kind", userId = "u-alex", name = "Kind",
+                blocks = listOf(WorkoutBlock(restSeconds = 45, items = listOf(item), setupSeconds = 90))
+            )
+        )
+        awaitTrue("setup counts down") { restLeft() in 80..90 }
+        repo.stepRoutine(1)
+        awaitTrue("on to a step without setup") { repo.uiStateFlow.value.currentStepIdx == 1 }
+        assertTrue(repo.uiStateFlow.value.restIsSetup)
+        repo.skipRestTimer()
+        repo.addRestSeconds(60)
+        repo.stepRoutine(-1)
+        awaitTrue("back on the step with setup") { repo.uiStateFlow.value.currentStepIdx == 0 }
+        assertFalse(repo.uiStateFlow.value.restIsSetup, "a rest stays a rest")
+    }
+
+    @Test
+    fun `a server's countdown is what the server says it is, and goes by the step when it doesn't`() {
+        val steps = listOf(RoutineStep(0, "straight", 0, BENCH, 1, 1, 8, 50.0, "standard", 0, 60, setupSeconds = 90))
+        fun shown(json: String, steps: List<RoutineStep> = emptyList()) =
+            KioskUiState(sessionState = SwonalJson.decodeFromString<SharedSessionState>(json), routineSteps = steps).restIsSetup
+        assertTrue(shown("""{"restTimerEndsAt":5,"restIsSetup":true}"""))
+        assertFalse(shown("""{"restTimerEndsAt":5,"restIsSetup":false}""", steps))
+        assertTrue(shown("""{"restTimerEndsAt":5}""", steps))
+        assertFalse(shown("""{"restTimerEndsAt":5}"""))
     }
 
     @Test

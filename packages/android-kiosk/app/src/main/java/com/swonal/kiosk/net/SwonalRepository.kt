@@ -132,9 +132,9 @@ data class KioskUiState(
     val restSecondsRemaining: Int = 0,
     val intervalSeconds: Int? = null,
     val intervalPaused: Boolean = false,
-    /** When the setup countdown of a routine a phone runs ends ([SwonalRepository.startCompanionSetup]); any other countdown ends at another time. */
-    val companionSetupEndsAt: Long? = null,
     val restPaused: Boolean = false,
+    /** The paused countdown is setup time: [restIsSetup] while none runs. */
+    val pausedRestIsSetup: Boolean = false,
     val showDemoPip: Boolean = true,
     /** Each lifter's default attachment (user id -> HANDLES / BAR / ROPE); absent = exercise's own. */
     val preferredAccessories: Map<String, String> = emptyMap(),
@@ -329,12 +329,10 @@ data class KioskUiState(
     val currentStep: RoutineStep?
         get() = routineSteps.getOrNull(currentStepIdx)
 
-    /** The break before the set shown is setup time ([RoutineStep.setupSeconds]), not rest. */
+    /** The countdown running or paused is setup time ([RoutineStep.setupSeconds]), not rest. An older server doesn't say: then by the step shown. */
     val restIsSetup: Boolean
-        get() = (currentStep?.setupSeconds ?: 0) > 0 || companionSetupRunning
-
-    internal val companionSetupRunning: Boolean
-        get() = companionSetupEndsAt != null && companionSetupEndsAt == sessionState.restTimerEndsAt
+        get() = if (sessionState.restTimerEndsAt == null) pausedRestIsSetup
+        else sessionState.restIsSetup ?: ((currentStep?.setupSeconds ?: 0) > 0)
 
     val nextStep: RoutineStep?
         get() = routineSteps.getOrNull(currentStepIdx + 1)
@@ -4745,15 +4743,15 @@ class SwonalRepository(
         if (ui.authRequired || ui.authChecking || isWeightCurrentlyEngaged()) return
         if (frozenRest>0 && ui.sameRest(restOwner)) {
             val seconds=frozenRest
-            // A phone's setup goes on as setup
-            val setup = restOwner?.companionSetupRunning == true
+            val setup = ui.pausedRestIsSetup
             frozenRest=0
             restOwner=null
-            startRest(seconds, companionSetup = setup)
+            startRest(seconds, isSetup = setup)
         } else if (ui.restSecondsRemaining>0) {
             skipRestTimer()
             frozenRest=ui.restSecondsRemaining
             restOwner=ui
+            _uiStateFlow.update { it.copy(pausedRestIsSetup = ui.restIsSetup) }
         }
     }
 
@@ -4788,7 +4786,7 @@ class SwonalRepository(
         }
         val paused = intervalPausedMs>0
         if (remaining != ui.intervalSeconds || paused!=ui.intervalPaused || (frozenRest>0)!=ui.restPaused) {
-            _uiStateFlow.update { it.copy(intervalSeconds=remaining,intervalPaused=paused,restPaused=frozenRest>0) }
+            _uiStateFlow.update { it.copy(intervalSeconds=remaining,intervalPaused=paused,restPaused=frozenRest>0,pausedRestIsSetup=it.pausedRestIsSetup && frozenRest>0) }
             if (remaining!=null && remaining in 0..3 && remaining!=ui.intervalSeconds && !paused)
                 _effectsFlow.tryEmit(KioskEffect.PlayCue(if(remaining==0) SwonalSoundEngine.Cue.COUNTDOWN_FINAL else SwonalSoundEngine.Cue.COUNTDOWN_TICK))
         }
@@ -13149,7 +13147,10 @@ class SwonalRepository(
             // it advances (or is held as logged) get no countdown cues (repCueTarget): its set is logged.
             val loggedStepForCues = loggedSteps.takeIf { it.isNotEmpty() }
                 ?.let { LoggedStep(it, loggedIdx, loggedExerciseId, setOf(user.id), message = "") }
+            val loggedAtMs = monotonicNowMs()
             fun endLoggedSetCountLocked() {
+                // Once saved only: a log that failed leaves the next set's break as it was
+                if (offTonalLogWeightLb != null) setTimingTracker.setDoneOffTonal(loggedAtMs)
                 resetSetRepsLocked()
                 loggedSteps.getOrNull(loggedIdx)?.let { dropHeldLoadOfLoggedSetLocked(user.id, it) }
                 loggedStepForCues?.let { repCuesLoggedSet = setRepTracker.generation to it }
@@ -13219,7 +13220,6 @@ class SwonalRepository(
             val loadShown = if (countSinceSnapshot) frameAtRead else telemetry
             val timing = synchronized(telemetryLock) {
                 if (offTonalLogWeightLb != null) {
-                    setTimingTracker.setDoneOffTonal(monotonicNowMs())
                     null
                 } else if (repsCount != null) {
                     // The release's own time: later engagements can have counted since
@@ -13270,6 +13270,7 @@ class SwonalRepository(
                     weightLb = loggedWeightLb,
                     repsCompleted = split.fullReps,
                     restSeconds = restSec,
+                    restIsSetup = (loggedSteps.getOrNull(loggedIdx + 1)?.setupSeconds ?: 0) > 0,
                     resetReps = endLoggedSet,
                     partnerWeightStillValid = loggedSetShown,
                     // Free Lift only: a Work-In partner's remembered Free Lift weight on this exercise
@@ -14665,7 +14666,7 @@ class SwonalRepository(
                     routineSteps = emptyList(),
                     currentStepIdx = 0,
                     freeLiftSide = FreeLiftSide(),
-                    sessionState = it.sessionState.copy(activeSessionId = null, restTimerEndsAt = null)
+                    sessionState = it.sessionState.copy(activeSessionId = null, restTimerEndsAt = null, restIsSetup = null)
                 )
             }
             // Back to a free lift: drop the last routine item's pick (e.g. BAR) for the exercise's own.
@@ -14747,32 +14748,30 @@ class SwonalRepository(
     internal var beforeSummaryPrReadForTest: (suspend (completed: WorkoutSession) -> Unit)? = null
 
     @Synchronized
-    fun addRestSeconds(extraSec: Int, companionSetup: Boolean = false) {
+    fun addRestSeconds(extraSec: Int, isSetup: Boolean = false) {
         if (_uiStateFlow.value.authRequired) return
         if (frozenRest>0) {
             frozenRest=(frozenRest+extraSec).coerceIn(1,3600)
             return
         }
         val ui = _uiStateFlow.value
-        // A phone's setup made longer or shorter is still setup
-        startRest(
-            (ui.restSecondsRemaining + extraSec).coerceAtLeast(1),
-            companionSetup = companionSetup || ui.companionSetupRunning
-        )
+        // Setup made longer or shorter is still setup
+        startRest((ui.restSecondsRemaining + extraSec).coerceAtLeast(1), isSetup = isSetup || ui.restIsSetup)
     }
 
     @Synchronized
-    private fun startRest(total: Int, companionSetup: Boolean = false) {
+    private fun startRest(total: Int, isSetup: Boolean = false) {
         if (_uiStateFlow.value.authRequired) return
         frozenRest = 0
-        val nextState = localEngine.startRestTimerSeconds(total)
+        val nextState = localEngine.startRestTimerSeconds(total, isSetup)
         _uiStateFlow.update {
-            it.copy(sessionState = nextState, companionSetupEndsAt = nextState.restTimerEndsAt.takeIf { companionSetup })
+            it.copy(sessionState = nextState, pausedRestIsSetup = false)
         }
         sendWs(
             buildJsonObject {
                 put("type", "start_rest_timer")
                 put("seconds", total)
+                if (isSetup) put("restIsSetup", true)
             }
         )
     }
@@ -14787,24 +14786,14 @@ class SwonalRepository(
         val sessionId = _uiStateFlow.value.sessionState.activeSessionId
         val setsLogged = committedSetSeq.get()
         scope.launch {
-            startSetup(uid, seconds, companion = true) {
+            startSetup(uid, seconds) {
                 // Not once a set was logged: that one's rest runs now
                 committedSetSeq.get() == setsLogged && it.routineSteps.isEmpty() && it.activeUser?.id == uid && it.sessionState.activeSessionId == sessionId
             }
         }
     }
 
-    /**
-     * The countdown a phone's logged set just started in [sessionId] is the next block's setup: like
-     * [startCompanionSetup], for the later blocks. Another workout's log started none here.
-     */
-    fun noteCompanionSetup(sessionId: String?) {
-        val session = localEngine.getSessionState()
-        if (session.activeSessionId != sessionId) return
-        _uiStateFlow.update { it.copy(companionSetupEndsAt = session.restTimerEndsAt) }
-    }
-
-    private suspend fun startSetup(uid: String, seconds: Int, companion: Boolean = false, stillWanted: (KioskUiState) -> Boolean) {
+    private suspend fun startSetup(uid: String, seconds: Int, stillWanted: (KioskUiState) -> Boolean) {
         if (seconds <= 0) return
         val on = runCatchingCancellable { localEngine.getRestTimerPrefs(uid).enabled }.getOrDefault(true)
         // One step with the check, so another start or a lift can't come in between. Same lock order as [tickInterval].
@@ -14814,7 +14803,7 @@ class SwonalRepository(
             if (ui.authRequired || !stillWanted(ui) || isWeightCurrentlyEngaged() || setRepCountFlow.value > 0) return
             setTimingTracker.startBreak(monotonicNowMs())
             // In place of a rest still running from before the routine
-            if (on) startRest(seconds, companion)
+            if (on) startRest(seconds, isSetup = true)
         } }
     }
 
@@ -14829,6 +14818,7 @@ class SwonalRepository(
         _uiStateFlow.update {
             it.copy(
                 restSecondsRemaining = 0,
+                pausedRestIsSetup = false,
                 sessionState = nextState
             )
         }

@@ -200,6 +200,8 @@ const LogSetSchema = z.object({
   assistedVolumeLb: z.number().min(0).optional().nullable(),
   rpe: z.number().min(1).max(10).optional().nullable(),
   restSeconds: z.number().int().min(0).max(3600000).default(60),
+  /** That rest is the next block's setup time. */
+  restIsSetup: z.boolean().optional(),
   // Keep the legacy fallback for clients without a program prescription. The route
   // rejects a supplied prescription that failed parsing before saving or rotating.
   nextStep: NextStepSchema.nullish().catch(undefined),
@@ -1277,7 +1279,7 @@ const PUBLIC_USER_SELECT = {
       }
 
       if (parsed.restSeconds > 0) {
-        sessionCoordinator.setRestTimerFor(session.id, Date.now() + parsed.restSeconds * 1000);
+        sessionCoordinator.setRestTimerFor(session.id, Date.now() + parsed.restSeconds * 1000, parsed.restIsSetup);
       }
 
       // Partner "Work In" rotation: swap active lifter and load their working weight

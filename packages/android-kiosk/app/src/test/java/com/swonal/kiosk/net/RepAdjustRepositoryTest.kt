@@ -298,6 +298,18 @@ class RepAdjustRepositoryTest {
         repo.toggleRestPause()
         withTimeout(5000) { while (repo.uiStateFlow.value.restPaused) delay(20) }
         assertNotNull(repo.localEngine.getSessionState().restTimerEndsAt)
+        assertFalse(repo.uiStateFlow.value.restIsSetup)
+        // Setup time stays setup while paused and after
+        repo.addRestSeconds(15, isSetup = true)
+        repo.toggleRestPause()
+        withTimeout(5000) { while (!repo.uiStateFlow.value.restPaused) delay(20) }
+        delay(300)
+        assertTrue(repo.uiStateFlow.value.restIsSetup)
+        repo.toggleRestPause()
+        withTimeout(5000) { while (repo.uiStateFlow.value.restPaused) delay(20) }
+        assertEquals(true, repo.localEngine.getSessionState().restIsSetup)
+        repo.skipRestTimer()
+        assertFalse(repo.uiStateFlow.value.restIsSetup)
     }
 
     @Test

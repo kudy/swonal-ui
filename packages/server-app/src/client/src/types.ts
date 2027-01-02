@@ -313,6 +313,8 @@ export interface SharedSessionState {
   activeExerciseId: string | null;
   queuedWorkout: QueuedWorkout | null;
   restTimerEndsAt: number | null;
+  /** Whether that countdown is a block's setup time; missing from an older kiosk or server. */
+  restIsSetup?: boolean | null;
 }
 
 export interface MusicProviderMeta {

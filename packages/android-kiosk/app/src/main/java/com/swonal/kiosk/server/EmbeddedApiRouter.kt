@@ -1085,6 +1085,8 @@ class EmbeddedApiRouter(
                 repsCompleted = repsCompleted,
                 rpe = rpe,
                 restSeconds = restSeconds,
+                // The setup of the Companion's next block, which the kiosk has no step of
+                restIsSetup = inRoutine && (b["restIsSetup"] as? JsonPrimitive)?.booleanOrNull == true,
                 remote = true,
                 rememberedPartnerWeightLb = if (inRoutine) null else repo.remoteFreeLiftPartnerWeightLb(sessionId, exerciseId),
                 partnerNextStep = partnerNextStep,
@@ -1096,8 +1098,6 @@ class EmbeddedApiRouter(
                 assistedReps = (b["assistedReps"] as? JsonPrimitive)?.doubleOrNull?.takeIf { it % 1.0 == 0.0 }?.toInt(),
                 assistedVolumeLb = (b["assistedVolumeLb"] as? JsonPrimitive)?.doubleOrNull
             )
-            // The rest it starts is the setup of the Companion's next block, which the kiosk has no step of
-            if (inRoutine && (b["restIsSetup"] as? JsonPrimitive)?.booleanOrNull == true) repo.noteCompanionSetup(sessionId)
             kioskLocked = kioskLocked || repo.uiStateFlow.value.authRequired
             logged
         }.getOrElse { err -> return server.jsonError(Status.CONFLICT, err.message ?: "Set not logged") }

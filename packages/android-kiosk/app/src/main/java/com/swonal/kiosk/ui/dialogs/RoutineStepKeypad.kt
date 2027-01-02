@@ -157,7 +157,7 @@ object RoutineStepKeypad {
         RoutineStepField.SETS -> "$MIN_SETS – $MAX_SETS sets  •  more is saved as $MAX_SETS"
         RoutineStepField.REPS -> "$MIN_REPS – $MAX_REPS reps  •  more is saved as $MAX_REPS"
         RoutineStepField.REST -> RestTimerSettings.RANGE_HINT
-        RoutineStepField.SETUP -> "Before the first set  •  " + RestTimerSettings.RANGE_HINT
+        RoutineStepField.SETUP -> "Before the first set  •  0 = no setup, the rest before it stays  •  more is saved as ${RestTimerSettings.MAX_SECONDS}"
     }
 
     /** Toast when a step or rest button is tapped while weight is engaged (the keypad doesn't open then). */

@@ -4,6 +4,7 @@ import type { WorkoutBlock } from '../src/client/src/types';
 import { plannedBreakForLog, restFieldForStep } from '../src/client/src/utils/setPlan';
 import { WorkoutBlockSchema } from '../src/server/mcp/mcpServer';
 import { parseSetTiming, storedSetTiming } from '../src/server/setTiming';
+import { sessionCoordinator } from '../src/server/services/sessionState';
 import { flattenPlanSteps } from '../src/server/services/workoutHistory';
 
 const item = (exerciseId: string, sets: number) => ({ exerciseId, sets, targetReps: 10, targetWeightLb: 30, mode: 'standard' as const, modifierPct: 0 });
@@ -73,6 +74,20 @@ it('names the break the routine gave before a set', () => {
   ] as WorkoutBlock[]);
   expect(restFieldForStep(first, setup)).toEqual({ restSeconds: 90, restIsSetup: true });
   expect(restFieldForStep(setup, undefined)).toEqual({ restSeconds: 30 });
+});
+
+it('a countdown says whether it is setup, and nothing once it is over', () => {
+  const kind = () => sessionCoordinator.getState().restIsSetup;
+  sessionCoordinator.setActiveSession('setup-kind');
+  sessionCoordinator.setRestTimerFor('setup-kind', Date.now() + 90_000, true);
+  expect(kind()).toBe(true);
+  sessionCoordinator.setRestTimer(Date.now() + 60_000);
+  expect(kind()).toBe(false);
+  sessionCoordinator.setRestTimer(null, true);
+  expect(kind()).toBeNull();
+  sessionCoordinator.setRestTimer(Date.now() + 60_000, true);
+  sessionCoordinator.clearActiveSessionIf('setup-kind');
+  expect(kind()).toBeNull();
 });
 
 describe('set timing', () => {

@@ -1035,7 +1035,7 @@ class EmbeddedSwonalServer(
                     else repo.addRestSeconds(
                         (sec - cur).let { if (cur == 0) sec else it },
                         // Its setup going on after a pause
-                        companionSetup = (obj["restIsSetup"] as? JsonPrimitive)?.booleanOrNull == true
+                        isSetup = (obj["restIsSetup"] as? JsonPrimitive)?.booleanOrNull == true
                     )
                 }
                 "clear_queued_workout" -> repo.localEngine.clearQueuedWorkout()

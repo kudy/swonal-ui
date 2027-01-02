@@ -380,16 +380,17 @@ class LocalWorkoutEngine(
         )
     }
 
-    fun setRestTimer(endsAtMs: Long?): SharedSessionState {
+    /** [isSetup]: it counts down a block's setup time, not a rest. */
+    fun setRestTimer(endsAtMs: Long?, isSetup: Boolean = false): SharedSessionState {
         return updateSessionState {
             restTimerEdits++
-            copy(restTimerEndsAt = endsAtMs)
+            copy(restTimerEndsAt = endsAtMs, restIsSetup = endsAtMs?.let { isSetup })
         }
     }
 
-    fun startRestTimerSeconds(seconds: Int): SharedSessionState {
+    fun startRestTimerSeconds(seconds: Int, isSetup: Boolean = false): SharedSessionState {
         val clamped = seconds.coerceIn(0, 3600)
-        return setRestTimer(if (clamped > 0) System.currentTimeMillis() + clamped * 1000L else null)
+        return setRestTimer(if (clamped > 0) System.currentTimeMillis() + clamped * 1000L else null, isSetup)
     }
 
     fun setActiveSession(sessionId: String?, exerciseId: String? = null): SharedSessionState {
@@ -892,6 +893,8 @@ class LocalWorkoutEngine(
          * Off ([RestTimerSettings.restAfterSet]).
          */
         restSeconds: Int? = null,
+        /** That rest is the next block's setup time. */
+        restIsSetup: Boolean = false,
         remote: Boolean = false,
         resetReps: () -> Unit = daemonResetReps,
         partnerWeightStillValid: () -> Boolean = { true },
@@ -964,7 +967,7 @@ class LocalWorkoutEngine(
         // Lift = their default. Only the on-screen countdown; nothing here reaches the motor.
         val rest = RestTimerSettings.restAfterSet(restPrefs, restSeconds)
         if (rest > 0) {
-            startRestTimerSeconds(rest)
+            startRestTimerSeconds(rest, isSetup = restIsSetup)
         }
 
         // Partner "Work In" rotation, as server-app's set log makes it. The kiosk's own log sends the partner's
@@ -1161,7 +1164,7 @@ class LocalWorkoutEngine(
      * stays active. Synchronous, so a caller can leave a session in the same step as its own state.
      */
     fun clearActiveSessionIf(sessionId: String): SharedSessionState = updateSessionState {
-        if (activeSessionId == sessionId) copy(activeSessionId = null, activeExerciseId = null, restTimerEndsAt = null) else this
+        if (activeSessionId == sessionId) copy(activeSessionId = null, activeExerciseId = null, restTimerEndsAt = null, restIsSetup = null) else this
     }
 
     /**
@@ -1175,7 +1178,7 @@ class LocalWorkoutEngine(
             if (activeSessionId != sessionId) return@updateSessionState this
             taken = TakenSession(this, restTimerEdits)
             // Cleared here, not through [setRestTimer]: taking the session is not a timer edit.
-            copy(activeSessionId = null, activeExerciseId = null, restTimerEndsAt = null)
+            copy(activeSessionId = null, activeExerciseId = null, restTimerEndsAt = null, restIsSetup = null)
         }
         return taken
     }
@@ -1195,7 +1198,8 @@ class LocalWorkoutEngine(
         copy(
             activeSessionId = prior.activeSessionId,
             activeExerciseId = activeExerciseId ?: prior.activeExerciseId,
-            restTimerEndsAt = restTimerEndsAt ?: timer
+            restTimerEndsAt = restTimerEndsAt ?: timer,
+            restIsSetup = if (restTimerEndsAt == null && timer != null) prior.restIsSetup else restIsSetup
         )
     }
 

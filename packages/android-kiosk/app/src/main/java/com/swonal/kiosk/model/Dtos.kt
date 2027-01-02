@@ -421,7 +421,9 @@ data class SharedSessionState(
     val activeSessionId: String? = null,
     val activeExerciseId: String? = null,
     val queuedWorkout: QueuedWorkoutPayload? = null,
-    val restTimerEndsAt: Long? = null
+    val restTimerEndsAt: Long? = null,
+    /** Whether that countdown is a block's setup time rather than rest; null without one, or from an older server. */
+    val restIsSetup: Boolean? = null
 )
 
 @Serializable
