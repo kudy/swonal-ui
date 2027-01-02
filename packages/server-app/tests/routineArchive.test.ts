@@ -249,6 +249,9 @@ describe('Routine archive: REST, sync and MCP', () => {
       expect((await put(blocks(true))).status).toBe(409);
       expect((await prisma.workoutTemplate.findUniqueOrThrow({ where: { id: tpl.id } })).name).toBe('Program day');
       expect((await put(blocks())).ok).toBe(true);
+      // No setup time reads the same left out, null or 0
+      expect((await put(blocks().map(b => ({ ...b, setupSeconds: 0 })))).ok).toBe(true);
+      expect((await put(blocks().map(b => ({ ...b, setupSeconds: 30 })))).status).toBe(409);
     } finally {
       await prisma.workoutTemplate.delete({ where: { id: tpl.id } });
     }

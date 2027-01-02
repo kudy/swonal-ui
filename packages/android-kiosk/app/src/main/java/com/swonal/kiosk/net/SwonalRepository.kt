@@ -4751,7 +4751,8 @@ class SwonalRepository(
             skipRestTimer()
             frozenRest=ui.restSecondsRemaining
             restOwner=ui
-            _uiStateFlow.update { it.copy(pausedRestIsSetup = ui.restIsSetup) }
+            // Both at once: a tick that drops this pause again then sees it, and clears both
+            _uiStateFlow.update { it.copy(restPaused = true, restSecondsRemaining = ui.restSecondsRemaining, pausedRestIsSetup = ui.restIsSetup) }
         }
     }
 
@@ -14780,21 +14781,33 @@ class SwonalRepository(
     private suspend fun startFirstSetup(uid: String, steps: List<RoutineStep>) =
         startSetup(uid, steps.first().setupSeconds) { it.routineSteps === steps && it.currentStepIdx == 0 && it.activeUser?.id == uid }
 
+    /** Runs after a setup was asked for and before it starts (tests only). */
+    @Volatile
+    internal var beforeSetupStartForTest: (suspend () -> Unit)? = null
+
     /** [startFirstSetup] for a routine the Companion runs (the kiosk shows no step of it). */
     fun startCompanionSetup(seconds: Int) {
-        val uid = _uiStateFlow.value.activeUser?.id ?: return
-        val sessionId = _uiStateFlow.value.sessionState.activeSessionId
+        val asked = _uiStateFlow.value
+        val uid = asked.activeUser?.id ?: return
+        val sessionId = asked.sessionState.activeSessionId
         val setsLogged = committedSetSeq.get()
         scope.launch {
-            startSetup(uid, seconds) {
+            startSetup(uid, seconds, restBefore = asked.sessionState.restTimerEndsAt) {
                 // Not once a set was logged: that one's rest runs now
                 committedSetSeq.get() == setsLogged && it.routineSteps.isEmpty() && it.activeUser?.id == uid && it.sessionState.activeSessionId == sessionId
             }
         }
     }
 
-    private suspend fun startSetup(uid: String, seconds: Int, stillWanted: (KioskUiState) -> Boolean) {
+    /** [restBefore]: when the countdown shown as this was asked for ends. One started, changed or skipped since then is newer, and stays. */
+    private suspend fun startSetup(
+        uid: String,
+        seconds: Int,
+        restBefore: Long? = _uiStateFlow.value.sessionState.restTimerEndsAt,
+        stillWanted: (KioskUiState) -> Boolean
+    ) {
         if (seconds <= 0) return
+        beforeSetupStartForTest?.invoke()
         val on = runCatchingCancellable { localEngine.getRestTimerPrefs(uid).enabled }.getOrDefault(true)
         // One step with the check, so another start or a lift can't come in between. Same lock order as [tickInterval].
         synchronized(this) { synchronized(telemetryLock) {
@@ -14802,8 +14815,10 @@ class SwonalRepository(
             // The lifter may already be on their way: nothing counts down over a set or another step
             if (ui.authRequired || !stillWanted(ui) || isWeightCurrentlyEngaged() || setRepCountFlow.value > 0) return
             setTimingTracker.startBreak(monotonicNowMs())
+            val restNow = ui.sessionState.restTimerEndsAt
+            val ranOut = restNow == null && (restBefore == null || restBefore <= System.currentTimeMillis())
             // In place of a rest still running from before the routine
-            if (on) startRest(seconds, isSetup = true)
+            if (on && (ranOut || restNow == restBefore)) startRest(seconds, isSetup = true)
         } }
     }
 

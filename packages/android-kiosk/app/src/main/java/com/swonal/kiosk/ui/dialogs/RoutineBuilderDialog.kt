@@ -2,6 +2,7 @@ package com.swonal.kiosk.ui.dialogs
 
 import android.app.AlertDialog
 import android.graphics.Color
+import android.graphics.drawable.InsetDrawable
 import android.os.Bundle
 import android.os.SystemClock
 import android.text.Editable
@@ -332,7 +333,10 @@ class RoutineBuilderDialog : BaseSwonalDialog() {
                 textSize = 10.5f
                 contentDescription =
                     typeNumberDescription("Setup time", if (blk.setupSeconds == null) "Off" else "${blk.setupSeconds} seconds")
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(30)).apply {
+                // Drawn 30dp tall like its row, with a 48dp touch target
+                background = InsetDrawable(background, 0, dp(9), 0, dp(9))
+                setPadding(dp(12), 0, dp(12), 0)
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48)).apply {
                     marginEnd = dp(6)
                 }
             })

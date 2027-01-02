@@ -411,7 +411,7 @@ export class ProgramTargetsEditError extends Error {}
 // normalized execution fields and the ordered prescription are exactly preserved.
 function sameProgramPrescription(previous: string, next: string): boolean {
   const signature = (json: string) => (JSON.parse(json) as WorkoutBlockInput[]).map(block => [
-    block.blockType, block.restSeconds, block.setupSeconds ?? null,
+    block.blockType, block.restSeconds, block.setupSeconds || null,
     block.items.map(item => [
       item.exerciseId, item.sets, item.targetReps, item.targetSeconds ?? null, item.mode, item.modifierPct,
       item.targetWeightLb, item.accessory ?? null, item.autoWeight === true, item.programLoadPct ?? null,

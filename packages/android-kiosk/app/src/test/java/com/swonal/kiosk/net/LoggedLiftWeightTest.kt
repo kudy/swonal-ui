@@ -368,6 +368,25 @@ class LoggedLiftWeightTest {
     }
 
     @Test
+    fun `a rest started while a phone's setup is still on its way stays`() {
+        val started = CountDownLatch(1)
+        val go = CountDownLatch(1)
+        repo.beforeSetupStartForTest = { started.countDown(); go.await(5, TimeUnit.SECONDS) }
+        repo.startCompanionSetup(90)
+        assertTrue(started.await(5, TimeUnit.SECONDS))
+        repo.addRestSeconds(40)
+        go.countDown()
+        Thread.sleep(400)
+        assertTrue(restLeft() in 30..40, "${restLeft()}")
+        assertFalse(repo.uiStateFlow.value.restIsSetup)
+        // One running from before the routine gives way
+        repo.beforeSetupStartForTest = null
+        repo.startCompanionSetup(90)
+        awaitTrue("setup counts down") { restLeft() in 80..90 && repo.uiStateFlow.value.restIsSetup }
+        repo.skipRestTimer()
+    }
+
+    @Test
     fun `a countdown stays setup or rest whichever step is shown`() {
         val item = WorkoutBlockItem(BENCH, sets = 2, targetReps = 4, targetWeightLb = 50.0)
         repo.startWorkoutTemplate(
