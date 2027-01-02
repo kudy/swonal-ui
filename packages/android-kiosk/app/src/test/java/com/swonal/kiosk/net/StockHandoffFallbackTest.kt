@@ -205,6 +205,12 @@ class StockHandoffFallbackTest {
     }
 
     @Test
+    fun `the search for a running daemon can't hang on a process that just ended`() {
+        // Android 6's tr retries a failed read forever, and /proc/<pid>/cmdline fails once the process is gone.
+        assertFalse(Regex("tr '[^|]*<[^|]*cmdline").containsMatchIn(StockHandoffFallback.OPEN_MOTOR_PORT_FOR_STOCK))
+    }
+
+    @Test
     fun `the port command refuses unsafe paths`() {
         for (bad in listOf("/dev/ttyACM0; reboot", "/dev/../x", "relative")) {
             assertThrows(IllegalArgumentException::class.java, { StockHandoffFallback.openMotorPortForStockCommand(bad) }, bad)

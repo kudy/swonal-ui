@@ -62,7 +62,8 @@ object StockHandoffFallback {
         val daemonRunning =
             "for p in /proc/[0-9]*; do " +
                 "pid=\${p#/proc/}; [ \"\$pid\" = \"\$\$\" ] && continue; [ \"\$pid\" = \"\$PPID\" ] && continue; " +
-                "c=\$(tr '\\0' ' ' < \"\$p/cmdline\" 2>/dev/null) || continue; " +
+                // cat, not `tr < file`: Android 6's tr never ends when the process is gone by then.
+                "c=\$(cat \"\$p/cmdline\" 2>/dev/null | tr '\\0' ' ') || continue; " +
                 "case \"\$c\" in *' -c '*|*'-c '*) continue ;; *'python3 -m src.main'*) echo '${PORT_PREFIX}daemon-running'; exit 0 ;; esac; " +
                 "done"
         return "if [ \"\$(id -u)\" != \"0\" ]; then echo '${PORT_PREFIX}not-root'; exit 2; fi; " +

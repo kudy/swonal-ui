@@ -476,6 +476,21 @@ def test_stop_ends_supervisor_and_daemon_with_sigterm_and_no_restart(rig):
     assert "the daemon will not be restarted" in rig.log_text()
 
 
+def test_no_script_feeds_a_process_name_straight_to_tr():
+    """Android 6's tr retries a failed read forever, and /proc/<pid>/cmdline fails to read once the
+    process is gone: seen on a Tonal V1, where "supervise-daemon.sh stop" never returned."""
+    repo = DAEMON_DIR.parents[1]
+    scripts = list(DAEMON_DIR.glob("*.sh")) + list((repo / "scripts").glob("**/*.sh"))
+    assert DAEMON_DIR / "supervise-daemon.sh" in scripts
+    found = [
+        f"{path.name}:{number}"
+        for path in scripts
+        for number, line in enumerate(path.read_text().splitlines(), 1)
+        if re.search(r"\btr\b[^|]*<[^|]*/cmdline", line) and not line.lstrip().startswith("#")
+    ]
+    assert found == []
+
+
 def test_stop_sends_sigkill_when_the_daemon_ignores_sigterm(rig):
     rig.set_mode("ignore-term")
     sup = rig.start(SWONAL_STOP_TIMEOUT=1)
