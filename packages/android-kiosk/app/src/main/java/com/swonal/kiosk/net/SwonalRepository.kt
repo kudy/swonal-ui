@@ -5136,6 +5136,7 @@ class SwonalRepository(
         // turns weight off (always safe, so ahead of the lock and safety-banner checks) instead,
         // and no attachment change goes out with it.
         if (!weightOffConfirmed(now)) {
+            lastWeightOffTapMs.set(now)
             disableWeight()
             _effectsFlow.tryEmit(KioskEffect.ShowMessage("Waiting for the motor's status, so weight stays off. Try again in a moment."))
             return

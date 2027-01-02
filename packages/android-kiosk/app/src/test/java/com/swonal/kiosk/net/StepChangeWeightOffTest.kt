@@ -2308,6 +2308,21 @@ class StepChangeWeightOffTest {
     }
 
     @Test
+    fun `quick taps after one that took back a Weight On never turn the weight on`() = withRepo {
+        startRepo()
+        whileDaemonStreams(weightOn = false) {
+            pendingEnable()
+            clearCommands()
+            // No frame has shown that engage yet, so the first of these turns it off
+            repeat(10) {
+                repo.toggleWeight()
+                delay(200)
+            }
+            assertTrue(motorLog().none { it == "enable_weight" }, "${motorLog()}")
+        }
+    }
+
+    @Test
     fun `a phone's Weight On right after a tap that turned the weight off is not turned into a WEIGHT OFF`() = withRepo {
         startRepo()
         val on = AtomicBoolean(true)
