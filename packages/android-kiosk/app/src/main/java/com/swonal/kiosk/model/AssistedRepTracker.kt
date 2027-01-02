@@ -36,6 +36,11 @@ class AssistedRepTracker {
     var frameAssist: String? = null
         private set
 
+    /** What the count before this one held, for a -1 that brings it back. */
+    private var pausedLighterBefore = 0
+    private var lighterRepsBefore = 0
+    private var lighterVolumeBefore = 0.0
+    private var lighterAssistBefore: String? = null
     private var generation = Long.MIN_VALUE
     private var countId = Long.MIN_VALUE
     private var lastCounted = 0
@@ -66,18 +71,37 @@ class AssistedRepTracker {
         return drop
     }
 
+    /**
+     * After a -1: if it took back the rep seen in the cables, [SetRepTracker] holds the count before it again (an older
+     * [setCountId]), so what that count held comes back. At once: the next frame's count can take the newer id again.
+     */
+    fun restoreTo(setGeneration: Long, setCountId: Long, countedReps: Int) {
+        if (setGeneration != generation || setCountId >= countId) return
+        countId = setCountId
+        lighterReps = lighterRepsBefore
+        lighterVolumeLb = lighterVolumeBefore
+        lighterAssist = lighterAssistBefore
+        pausedLighterReps = pausedLighterBefore
+        lastCounted = countedReps
+    }
+
     /** One live frame (never a cached replay), with [SetRepTracker]'s values after it took the frame; [nowMs] monotonic. */
     fun onFrame(
         weightOn: Boolean, linkLost: Boolean, targetLb: Double, mode: String, baseLb: Double?, spottedLb: Double?,
         countedReps: Int, setGeneration: Long, setCountId: Long, nowMs: Long, carriedReps: Int = 0
     ) {
+        restoreTo(setGeneration, setCountId, countedReps)
         // A paused set counting on: the reps held from before the pause, and the lighter ones among them, stay
-        val continued = setGeneration == generation && setCountId != countId && carriedReps > 0
+        val continued = setGeneration == generation && setCountId > countId && carriedReps > 0
         // A new set or a new count (a later engagement's first rep, or the count after a 0, replaces the held one): nothing held. A count
         // that dropped without 0 keeps them (readers cap at the count; reps counted again only add lighter ones). The rep under way keeps its frames
         if (setGeneration != generation || setCountId != countId) {
             generation = setGeneration
             countId = setCountId
+            lighterRepsBefore = lighterReps
+            lighterVolumeBefore = lighterVolumeLb
+            lighterAssistBefore = lighterAssist
+            pausedLighterBefore = pausedLighterReps
             if (!continued) {
                 lighterReps = 0
                 lighterVolumeLb = 0.0

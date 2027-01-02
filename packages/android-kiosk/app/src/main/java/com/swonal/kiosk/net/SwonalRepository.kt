@@ -1446,7 +1446,8 @@ class SwonalRepository(
     private val repBars = com.swonal.kiosk.model.RepBarsModel()
     private val _repBarsFlow = MutableStateFlow(com.swonal.kiosk.model.RepBarsState.EMPTY)
     val repBarsFlow: StateFlow<com.swonal.kiosk.model.RepBarsState> = _repBarsFlow.asStateFlow()
-    /** Tests: the clock [assistedRepTracker] reads instead of each frame's arrival time. */
+    private val firstRepDetector = FirstRepDetector()
+    /** Tests: the clock [assistedRepTracker] and [firstRepDetector] read instead of each frame's arrival time. */
     @Volatile internal var assistedRepClockForTest: (() -> Long)? = null
     private var prevWeightEnabled = false
     private var prevRepCount = 0
@@ -3630,23 +3631,39 @@ class SwonalRepository(
             }
             // Before this frame's reps: the one that turns the weight on can bring the rep that reaches the target.
             val paused = continueBelow != null && repsBefore in 1 until continueBelow
-            val setReps = if (live) setRepTracker.onFrame(
-                frame.repCount, setKeyOf(ui), frame.weightEnabled, continueBelow,
-                frame.targetWeightLb, frame.profileMode, frame.modifierPct
-            ) else setRepTracker.setReps
+            val clock = assistedRepClockForTest
+            val frameAtMs = if (clock == null || !live) arrivedAtMs else clock()
+            // A lost link reads off whatever the weight is: it starts no engagement
+            if (sourceSwitched || frame.linkLost) firstRepDetector.giveUp()
+            val setReps = if (live) {
+                val setKey = setKeyOf(ui)
+                // A new set's generation before the detector latches it
+                setRepTracker.onSetKey(setKey)
+                // Not off the Tonal, nor for a timed step, whose count is left to the board
+                val firstRep = !frame.linkLost && firstRepDetector.onFrame(
+                    frameAtMs, frame.weightEnabled,
+                    sourceSwitched || frame.startPointMoved || OffTonal.isOffTonal(ui.activeExercise) ||
+                        ui.currentStep?.targetSeconds != null,
+                    frame.repCount, setKey, setRepTracker.generation,
+                    frame.leftCable.position, frame.rightCable.position
+                )
+                setRepTracker.onFrame(
+                    frame.repCount, setKey, frame.weightEnabled, continueBelow,
+                    frame.targetWeightLb, frame.profileMode, frame.modifierPct, firstRep
+                )
+            } else setRepTracker.setReps
             // Before the lighter-rep tracker moves on to the new count.
             if (live) heldSet = setRepTracker.replaced?.let { heldSetLocked(ui, it) }
             if (live) {
-                val clock = assistedRepClockForTest
                 assistedRepTracker.onFrame(
                     frame.weightEnabled, frame.linkLost, frame.targetWeightLb, frame.profileMode,
                     frame.motorBaseWeightLb, frame.spottedWeightLb, setRepTracker.countedReps,
-                    setRepTracker.generation, setRepTracker.countId, if (clock == null) arrivedAtMs else clock(),
+                    setRepTracker.generation, setRepTracker.countId, frameAtMs,
                     setRepTracker.carriedReps
                 )
                 if (sourceSwitched) repBars.restart()
                 repBars.onSample(
-                    if (clock == null) arrivedAtMs else clock(), frame.weightEnabled,
+                    frameAtMs, frame.weightEnabled,
                     frame.snapshot || frame.linkLost || frame.startPointMoved, frame.appliedResistanceLb,
                     frame.leftCable.position, frame.rightCable.position
                 )
@@ -3726,7 +3743,10 @@ class SwonalRepository(
                         shouldAutoLogTap = SetTap(setKeyOf(ui), committedSetSeq.get(), null)
                     }
                 }
-                if (frame.repCount > oldReps) {
+                // Rep 1 seen in the cables beeps then, and not again when the board's count is only that rep
+                if (setRepTracker.provisionalJustCounted ||
+                    (frame.repCount > oldReps && !setRepTracker.boardConfirmedProvisional)
+                ) {
                     // This frame may have started a new set: then it counts from 0.
                     val previousReps = if (setRepTracker.generation == generationBefore) repsBefore else 0
                     val cue = RepCuePolicy.cueFor(previousReps, setReps, repCueTarget(ui))
@@ -4132,7 +4152,8 @@ class SwonalRepository(
      * Called under [telemetryLock] for every frame, after [setRepTracker] has seen it. Returns
      * non-null when the countdown just ran out.
      *
-     * The countdown's reps are the board's held count ([SetRepTracker.countedReps]), not the
+     * The countdown's reps are the board's held count ([SetRepTracker.countedReps], less a rep only seen
+     * in the cables while the weight is on: a rest after it must not count down under load), not the
      * lifter's +1 / −1 correction: a tap is not a rep (the timer reads each new rep as the end of a
      * cable cycle, and a drop as a reset), so a +1 never re-arms a countdown held off by a ✕ and a
      * −1 never reads as a reset. A tap restarts a running countdown instead ([adjustSetReps]). One
@@ -4161,7 +4182,7 @@ class SwonalRepository(
         val now = AutoCompleteSetTimer.nowMs()
         val fire = autoCompleteTimer.onFrame(
             now, frame, keys.first, keys.second, seconds,
-            repCount = setRepTracker.countedReps,
+            repCount = setRepTracker.countedReps - if (setRepTracker.provisionalRep) 1 else 0,
             heldReps = setRepTracker.setReps,
             setGeneration = setRepTracker.generation,
             paused = paused
@@ -4233,6 +4254,7 @@ class SwonalRepository(
             syncSetRepKey(_uiStateFlow.value)
             if (releaseLogPendingLocked()) return false
             if (!setRepTracker.adjust(delta)) return false
+            assistedRepTracker.restoreTo(setRepTracker.generation, setRepTracker.countId, setRepTracker.countedReps)
             // A −1 past the full reps takes a lighter one for good (a +1 is full); a mid-lift log's share drops with it
             val dropped = if (delta < 0) assistedRepTracker.trimTo(setRepTracker.generation, setRepTracker.setReps) else 0
             if (setRepTracker.generation == consumedRepsGeneration) consumedLighterReps -= dropped
@@ -4240,7 +4262,9 @@ class SwonalRepository(
             // the board counted nothing for is remembered at release, as a counted one): not a held
             // count from an earlier engagement, which a re-grip that counted nothing doesn't own.
             // Only a note for remembered settings; nothing goes to the motor.
-            if (prevWeightEnabled && !setRepTracker.heldFromEarlierEngagement) repsCountedThisLift = true
+            // Also undone by a -1 back to such a count (the rep seen in the cables taken back).
+            if (setRepTracker.heldFromEarlierEngagement) repsCountedThisLift = false
+            else if (prevWeightEnabled) repsCountedThisLift = true
             publishSetRepsLocked()
             if (autoCompleteTimer.countdown != null) interruptAutoComplete()
             return true
@@ -9397,12 +9421,13 @@ class SwonalRepository(
 
     /**
      * Under [telemetryLock], from the frame handler, for each live frame: the board's count rose while
-     * the weight was engaged (or in the frame that releases it), so this lift counted reps of its own
-     * ([repsCountedThisLift]). The held set count can't tell: it keeps the previous lift's reps across
-     * a re-engage that counts nothing. Notes only.
+     * the weight was engaged (or in the frame that releases it), or the first rep was seen in the
+     * cables, so this lift counted reps of its own ([repsCountedThisLift]). The held set count can't
+     * tell: it keeps the previous lift's reps across a re-engage that counts nothing. Notes only.
      */
     private fun noteLiftRepsLocked(frame: TelemetryFrame, oldReps: Int, wasEnabled: Boolean) {
         if ((frame.weightEnabled || wasEnabled) && frame.repCount > oldReps) repsCountedThisLift = true
+        if (setRepTracker.provisionalJustCounted) repsCountedThisLift = true
     }
 
     /**
