@@ -1,6 +1,6 @@
 # Layouts
 
-> **Work in progress.** The app arranges the workout screen from a layout file: rows of widgets and [panels](#panels) above and below the dial, in columns, with optional widgets left out. It doesn't draw the sides of the weight control, a layer behind it, a weight control that isn't `classic` and `middle`, other versions of a widget (except the `modes` row) or Free Lift differences yet, and there is no way to load your own yet; you can pick one of the two built-in layouts in Settings. Names and details can still change. Tell us what's missing or wrong.
+> **Work in progress.** The app arranges the workout screen from a layout file: rows of widgets and [panels](#panels) above and below the dial, in columns, with optional widgets left out. It doesn't draw the sides of the weight control, a layer behind it, a weight control that isn't `classic` and `middle`, other versions of a widget (except the `modes` row) or Free Lift differences yet, and [loading your own](#loading-your-own) is a file sent to the Tonal from a computer, with no page for it yet. Names and details can still change. Tell us what's missing or wrong.
 >
 > In this guide, **Today** means the workout screen has it now. **Planned** means it doesn't yet.
 
@@ -13,7 +13,7 @@ Unknown code has no place on a machine whose motors pull 200 lb. So add-ons come
 | Tier | What it controls | Format | How it ships | Status |
 |---|---|---|---|---|
 | **Themes** | Colors, fonts, corners | JSON ([THEMES.md](https://github.com/brombomb/swonal-ui/blob/main/docs/THEMES.md)) | Over the air, checked by the app | Today |
-| **Layouts** | Which screens and widgets show, where, and when | JSON (this guide) | Over the air, checked by the app | Two built in today; your own planned |
+| **Layouts** | Which screens and widgets show, where, and when | JSON (this guide) | Over the air, checked by the app | Two built in, and [your own](#loading-your-own) on the Tonal, today |
 | **Widgets and plugins** | New visuals, outside services | App code reviewed in a PR; later read-only widgets in JSON; optional adapters | PRs, later a marketplace | Planned |
 
 ## Contents
@@ -25,6 +25,7 @@ Unknown code has no place on a machine whose motors pull 200 lb. So add-ons come
 - [The weight control](#the-weight-control)
 - [Widgets](#widgets): what you can put on the screen, and what's required
 - [The file](#the-file)
+- [Loading your own](#loading-your-own)
 - [Looking ahead](#looking-ahead)
 - [Something you want is missing?](#something-you-want-is-missing)
 - [What a layout can't do](#what-a-layout-cant-do)
@@ -240,9 +241,40 @@ The file check reads all of these names. Everything but `classic`, `middle`, `so
 | `music` | What's playing, and controls | `bar` | `upper`, `lower`, `bottom` | 480 x 48 |
 | `audio` | Volume and Voice | `bar`, `button` | `bar`: `upper`, `lower`, `bottom`; `button`: `top` | 480 x 48, 48 x 48 |
 | `coach` | AI coach | `bar` | `upper`, `lower`, `bottom` | 360 x 48 |
+| `number` | A live reading as a number | `number` | `upper`, `lower`, `bottom` | 120 x 60 |
+| `bar` | One or two live readings as bars | `bar` | `upper`, `lower`, `bottom` | 200 x 36 |
 <!-- /GENERATED:optional -->
 
 Some widgets decide for themselves when they have something to show: music only while something plays, the coach only once it's set up, the program strip only in a program, the routine progress card only in a routine. A layout can't pick the `compact` version of `progress` yet; each lifter can, in Settings. A layout gives them a spot, not a rule.
+
+### Numbers and bars
+
+`number` shows one live reading as a big number. `bar` shows one or two as bars. `of` says which, and `label` (1 to 16 characters) is optional:
+
+```
+{ "widget": "number", "of": "speed", "label": "Velocity" }
+{ "widget": "bar", "of": ["left.speed", "right.speed"] }
+```
+
+<!-- GENERATED:channels -->
+| Channel | Shows | Label without one | A bar is full at |
+| --- | --- | --- | --- |
+| `speed` | Live speed | Speed | This set's best, or the live speed before there is one |
+| `speed.best` | The best of this set, kept after it until the weight is on again | Best speed | This set's best |
+| `speed.drop` | How far the last rep fell below the first, %, kept the same way | Speed drop | 100% |
+| `left.speed` | The left arm's speed | Left speed | This set's best, or the faster arm |
+| `right.speed` | The right arm's speed | Right speed | This set's best, or the faster arm |
+| `balance` | How far apart the two cables are, the Δ of the balance strip | Balance Δ | 80, where the strip calls it critical |
+| `heart-rate` | Heart rate from a wearable, bpm | Heart rate | The lifter's max heart rate |
+<!-- /GENERATED:channels -->
+
+- You can use `number` and `bar` more than once, with another `of` each time. Each can have its own `when`.
+- Two bars are on one scale, so their lengths compare. The two channels must measure the same thing.
+- Speeds are in your unit, cm/s or in/s.
+- With no live reading a number shows "–", and a bar is empty with "–" after it.
+- `speed.best` and `speed.drop` are the set's result: when the weight goes off they stay, until it's on again or you change exercise or lifter.
+- The size comes from the file, so nothing moves when a value changes. A bar of two is 54 dp high.
+- A channel this swonal doesn't have only gets a warning, and the widget is skipped.
 
 ### Not in the app yet
 
@@ -253,7 +285,7 @@ You can't use these in a file yet. *PR* means someone has built it. *Idea* means
 | `arm-setup`, version `dots` | Arm dots along the `edges` at `setup` (#438) | PR |
 | `arm-setup`, more versions | A wave (#448), a setup video (ei8htb8ll) | PR, Idea |
 | `symmetry`, inside the weight control | Left/right balance as an arc (#455, #458) | PR |
-| `speed`, as numbers | Three numbers (#458) | PR |
+| `speed`, as numbers | Three numbers in one widget (#458). Single ones are [numbers](#numbers-and-bars) | PR |
 | `heart-rate`, small | Only the number | Idea |
 | `music`, small | Cover and title | Idea |
 | `progress`, more versions | A thin line (#455), also in #458 | PR |
@@ -350,7 +382,7 @@ A file with a mistake is refused, with a reason you can act on:
 It lists every mistake it finds: first those in the names and the shape of the file, and once those are right, the rest. It checks that:
 
 - names exist, and each widget can go in that area
-- required widgets are there at their moments, and no widget is there twice
+- required widgets are there at their moments, and no widget is there twice (a `number` or `bar` only with the same `of`)
 - rows fit side by side, and the rows with required widgets leave the weight control large enough
 - the file is plain JSON without comments, at most 32 KiB
 
@@ -374,10 +406,35 @@ A `when` that is an empty list, a number, or true or false refuses the file.
 
 **Planned:** when a later swonal adds a required widget, older layouts won't be refused. The app will put it in its usual place until the layout is updated.
 
+## Loading your own
+
+**Today**, from a computer on the same network as the Tonal, while it's awake. `my-layout.json` is your file, and `my-layout` in the address is its `id`. The example uses [`jq`](https://jqlang.org) to wrap the file.
+
+Check it first. Nothing is stored:
+
+```sh
+jq -Rs '{json: .}' my-layout.json | curl -H 'Content-Type: application/json' --data-binary @- http://<TONAL_IP>:53013/api/layouts/validate
+```
+
+Then send it:
+
+```sh
+jq -Rs '{json: .}' my-layout.json | curl -X PUT -H 'Content-Type: application/json' --data-binary @- http://<TONAL_IP>:53013/api/layouts/my-layout
+```
+
+- With the passcode lock on, add `-H 'Authorization: Bearer <your API token>'`.
+- The answer lists what's wrong, or says `"drawn": true`. With `"drawn": false` the file is correct and stored, but the app can't draw it yet, so you can't pick it. `notDrawnBecause` says why.
+- Pick it on the Tonal: **Settings > Workout Screen > Layout**. Your own come after the built-in ones. It changes once the weight is off and nobody is using the screen.
+- To change it, raise `version` in the file and send it again. The screen follows.
+- `GET /api/layouts` lists them and `DELETE /api/layouts/my-layout` removes one. A deleted layout comes back only with a higher `version`.
+- You can keep 24. `standard` and `flow` are taken.
+
+**A file can't lock you out.** The standard screen shows if your layout is deleted or no longer works. The app also turns it off if it stops while starting the layout, or twice within 10 minutes while showing it. Settings says so. Pick it again, or send a new version, to turn it back on. A restart in the first 20 seconds counts too; just pick it again.
+
 ## Looking ahead
 
 - **Next:** themes, layouts, and widgets built in PRs. Each widget declares its name, level, versions, smallest size and areas, which is what a marketplace and a drag-and-drop editor need.
-- **Later:** read-only widgets written in JSON. They would tie approved numbers (weight, reps, cable travel, speed, heart rate, rest left) to safe shapes (number, bar, arc, small graph, label) in theme colors, with no code.
+- **Later:** read-only widgets written in JSON. They would tie approved numbers (weight, reps, cable travel, speed, heart rate, rest left) to safe shapes (arc, small graph and more) in theme colors, with no code. A first step is here: [numbers and bars](#numbers-and-bars). Weight, reps, cable travel and rest left aren't channels yet.
 - **Always separate:** outside services (Home Assistant, wearables, music, AI coaches) stay optional adapters that talk over standard APIs, outside the motor loop.
 
 ## Something you want is missing?

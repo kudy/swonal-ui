@@ -214,7 +214,11 @@ data class KioskUiState(
      * The household theme library's live themes, each re-validated by this kiosk's codec (one it
      * can't use has no pack). The home server's copy in server sync mode, this kiosk's own otherwise.
      */
-    val themeLibrary: List<ThemeLibraryEntry> = emptyList()
+    val themeLibrary: List<ThemeLibraryEntry> = emptyList(),
+    /** This Tonal's own layout files, each checked with this app's codec. */
+    val layoutLibrary: List<com.swonal.kiosk.layout.LayoutLibraryEntry> = emptyList(),
+    /** Whether [layoutLibrary] has been read since the app started. */
+    val layoutLibraryRead: Boolean = false
 ) {
     val activeUser: User?
         get() = users.firstOrNull { it.id == sessionState.activeUserId } ?: users.firstOrNull()
@@ -1448,7 +1452,8 @@ class SwonalRepository(
     private val repBars = com.swonal.kiosk.model.RepBarsModel()
     private val _repBarsFlow = MutableStateFlow(com.swonal.kiosk.model.RepBarsState.EMPTY)
     val repBarsFlow: StateFlow<com.swonal.kiosk.model.RepBarsState> = _repBarsFlow.asStateFlow()
-    /** Tests: the clock [assistedRepTracker] reads instead of each frame's arrival time. */
+    private val firstRepDetector = FirstRepDetector()
+    /** Tests: the clock [assistedRepTracker] and [firstRepDetector] read instead of each frame's arrival time. */
     @Volatile internal var assistedRepClockForTest: (() -> Long)? = null
     private var prevWeightEnabled = false
     private var prevRepCount = 0
@@ -2313,6 +2318,7 @@ class SwonalRepository(
                     emitLocalBroadcast("safety_event") {
                         put("reason", event.reason)
                         event.delta?.let { put("delta", it) }
+                        event.profileMode?.let { put("profile_mode", it) }
                         put("timestamp", event.timestamp)
                     }
                 }
@@ -2711,6 +2717,7 @@ class SwonalRepository(
             refreshRestTimerSettings(state.users)
             refreshScreenPrefs()
             refreshThemeLibrary()
+            refreshLayoutLibrary()
             // Every lifter's default, so starting another lifter's routine or a partner rotation
             // resolves their attachment without waiting for them to become the active user first.
             loadPreferredAccessories(state.users.map { it.id })
@@ -3631,23 +3638,39 @@ class SwonalRepository(
             }
             // Before this frame's reps: the one that turns the weight on can bring the rep that reaches the target.
             val paused = continueBelow != null && repsBefore in 1 until continueBelow
-            val setReps = if (live) setRepTracker.onFrame(
-                frame.repCount, setKeyOf(ui), frame.weightEnabled, continueBelow,
-                frame.targetWeightLb, frame.profileMode, frame.modifierPct
-            ) else setRepTracker.setReps
+            val clock = assistedRepClockForTest
+            val frameAtMs = if (clock == null || !live) arrivedAtMs else clock()
+            // A lost link reads off whatever the weight is: it starts no engagement
+            if (sourceSwitched || frame.linkLost) firstRepDetector.giveUp()
+            val setReps = if (live) {
+                val setKey = setKeyOf(ui)
+                // A new set's generation before the detector latches it
+                setRepTracker.onSetKey(setKey)
+                // Not off the Tonal, nor for a timed step, whose count is left to the board
+                val firstRep = !frame.linkLost && firstRepDetector.onFrame(
+                    frameAtMs, frame.weightEnabled,
+                    sourceSwitched || frame.startPointMoved || OffTonal.isOffTonal(ui.activeExercise) ||
+                        ui.currentStep?.targetSeconds != null,
+                    frame.repCount, setKey, setRepTracker.generation,
+                    frame.leftCable.position, frame.rightCable.position
+                )
+                setRepTracker.onFrame(
+                    frame.repCount, setKey, frame.weightEnabled, continueBelow,
+                    frame.targetWeightLb, frame.profileMode, frame.modifierPct, firstRep
+                )
+            } else setRepTracker.setReps
             // Before the lighter-rep tracker moves on to the new count.
             if (live) heldSet = setRepTracker.replaced?.let { heldSetLocked(ui, it) }
             if (live) {
-                val clock = assistedRepClockForTest
                 assistedRepTracker.onFrame(
                     frame.weightEnabled, frame.linkLost, frame.targetWeightLb, frame.profileMode,
                     frame.motorBaseWeightLb, frame.spottedWeightLb, setRepTracker.countedReps,
-                    setRepTracker.generation, setRepTracker.countId, if (clock == null) arrivedAtMs else clock(),
+                    setRepTracker.generation, setRepTracker.countId, frameAtMs,
                     setRepTracker.carriedReps
                 )
                 if (sourceSwitched) repBars.restart()
                 repBars.onSample(
-                    if (clock == null) arrivedAtMs else clock(), frame.weightEnabled,
+                    frameAtMs, frame.weightEnabled,
                     frame.snapshot || frame.linkLost || frame.startPointMoved, frame.appliedResistanceLb,
                     frame.leftCable.position, frame.rightCable.position
                 )
@@ -3727,7 +3750,10 @@ class SwonalRepository(
                         shouldAutoLogTap = SetTap(setKeyOf(ui), committedSetSeq.get(), null)
                     }
                 }
-                if (frame.repCount > oldReps) {
+                // Rep 1 seen in the cables beeps then, and not again when the board's count is only that rep
+                if (setRepTracker.provisionalJustCounted ||
+                    (frame.repCount > oldReps && !setRepTracker.boardConfirmedProvisional)
+                ) {
                     // This frame may have started a new set: then it counts from 0.
                     val previousReps = if (setRepTracker.generation == generationBefore) repsBefore else 0
                     val cue = RepCuePolicy.cueFor(previousReps, setReps, repCueTarget(ui))
@@ -4133,7 +4159,8 @@ class SwonalRepository(
      * Called under [telemetryLock] for every frame, after [setRepTracker] has seen it. Returns
      * non-null when the countdown just ran out.
      *
-     * The countdown's reps are the board's held count ([SetRepTracker.countedReps]), not the
+     * The countdown's reps are the board's held count ([SetRepTracker.countedReps], less a rep only seen
+     * in the cables while the weight is on: a rest after it must not count down under load), not the
      * lifter's +1 / −1 correction: a tap is not a rep (the timer reads each new rep as the end of a
      * cable cycle, and a drop as a reset), so a +1 never re-arms a countdown held off by a ✕ and a
      * −1 never reads as a reset. A tap restarts a running countdown instead ([adjustSetReps]). One
@@ -4162,7 +4189,7 @@ class SwonalRepository(
         val now = AutoCompleteSetTimer.nowMs()
         val fire = autoCompleteTimer.onFrame(
             now, frame, keys.first, keys.second, seconds,
-            repCount = setRepTracker.countedReps,
+            repCount = setRepTracker.countedReps - if (setRepTracker.provisionalRep) 1 else 0,
             heldReps = setRepTracker.setReps,
             setGeneration = setRepTracker.generation,
             paused = paused
@@ -4234,6 +4261,7 @@ class SwonalRepository(
             syncSetRepKey(_uiStateFlow.value)
             if (releaseLogPendingLocked()) return false
             if (!setRepTracker.adjust(delta)) return false
+            assistedRepTracker.restoreTo(setRepTracker.generation, setRepTracker.countId, setRepTracker.countedReps)
             // A −1 past the full reps takes a lighter one for good (a +1 is full); a mid-lift log's share drops with it
             val dropped = if (delta < 0) assistedRepTracker.trimTo(setRepTracker.generation, setRepTracker.setReps) else 0
             if (setRepTracker.generation == consumedRepsGeneration) consumedLighterReps -= dropped
@@ -4241,7 +4269,9 @@ class SwonalRepository(
             // the board counted nothing for is remembered at release, as a counted one): not a held
             // count from an earlier engagement, which a re-grip that counted nothing doesn't own.
             // Only a note for remembered settings; nothing goes to the motor.
-            if (prevWeightEnabled && !setRepTracker.heldFromEarlierEngagement) repsCountedThisLift = true
+            // Also undone by a -1 back to such a count (the rep seen in the cables taken back).
+            if (setRepTracker.heldFromEarlierEngagement) repsCountedThisLift = false
+            else if (prevWeightEnabled) repsCountedThisLift = true
             publishSetRepsLocked()
             if (autoCompleteTimer.countdown != null) interruptAutoComplete()
             return true
@@ -9402,12 +9432,13 @@ class SwonalRepository(
 
     /**
      * Under [telemetryLock], from the frame handler, for each live frame: the board's count rose while
-     * the weight was engaged (or in the frame that releases it), so this lift counted reps of its own
-     * ([repsCountedThisLift]). The held set count can't tell: it keeps the previous lift's reps across
-     * a re-engage that counts nothing. Notes only.
+     * the weight was engaged (or in the frame that releases it), or the first rep was seen in the
+     * cables, so this lift counted reps of its own ([repsCountedThisLift]). The held set count can't
+     * tell: it keeps the previous lift's reps across a re-engage that counts nothing. Notes only.
      */
     private fun noteLiftRepsLocked(frame: TelemetryFrame, oldReps: Int, wasEnabled: Boolean) {
         if ((frame.weightEnabled || wasEnabled) && frame.repCount > oldReps) repsCountedThisLift = true
+        if (setRepTracker.provisionalJustCounted) repsCountedThisLift = true
     }
 
     /**
@@ -11366,6 +11397,67 @@ class SwonalRepository(
     suspend fun onThemeLibraryChanged(revision: Long) {
         refreshThemeLibrary()
         emitLocalBroadcast("themes_updated") { put("revision", revision) }
+    }
+
+    /** This Tonal's own layouts on its database (see [com.swonal.kiosk.db.DbLayoutLibraryStore]). */
+    val layoutLibraryStore: com.swonal.kiosk.db.DbLayoutLibraryStore by lazy { com.swonal.kiosk.db.DbLayoutLibraryStore(localDb) }
+
+    // Each stored file's check, so a refresh only checks what changed.
+    private val layoutCheckCache = java.util.concurrent.ConcurrentHashMap<String, com.swonal.kiosk.layout.LayoutCheck>()
+    // Held while the library is published and while a layout is picked, so a pick never uses an older file.
+    private val layoutLock = Any()
+    private var layoutPublishedRevision = -1L
+
+    /** Reads this Tonal's own layouts, publishes them and brings the picked one's copy up to date. */
+    suspend fun refreshLayoutLibrary() {
+        val snapshot = runCatching { layoutLibraryStore.snapshot() }.getOrNull() ?: return
+        val entries = withContext(Dispatchers.Default) {
+            val live = snapshot.layouts.filter { !it.deleted }
+            layoutCheckCache.keys.retainAll(live.mapNotNull { it.json }.toSet())
+            live.mapNotNull { record ->
+                com.swonal.kiosk.layout.LayoutLibraryEntry.of(record) { json ->
+                    layoutCheckCache.getOrPut(json) { com.swonal.kiosk.layout.LayoutCheck.of(json) }
+                }
+            }
+        }
+        publishLayouts(snapshot.revision, entries)
+    }
+
+    /**
+     * Unless a newer library is already out. The revision never goes down: a deleted layout's tombstone carries the
+     * newest one, and the ones forgotten are the oldest.
+     */
+    internal fun publishLayouts(revision: Long, entries: List<com.swonal.kiosk.layout.LayoutLibraryEntry>) {
+        synchronized(layoutLock) {
+            if (revision < layoutPublishedRevision) return
+            layoutPublishedRevision = revision
+            prefs.ownLayout.libraryChanged(entries)
+            _uiStateFlow.update {
+                if (it.layoutLibraryRead && it.layoutLibrary == entries) it else it.copy(layoutLibrary = entries, layoutLibraryRead = true)
+            }
+        }
+    }
+
+    /**
+     * Picks the layout [id] for this Tonal: a built-in one, or one of its own as the library has it now. Nothing
+     * changes, and false, when that can't be used. Quick enough for the main thread.
+     */
+    fun pickLayout(id: String): Boolean = synchronized(layoutLock) {
+        if (id in com.swonal.kiosk.layout.LayoutLibraryRules.RESERVED) {
+            prefs.ownLayout.clear()
+            prefs.workoutScreenLayoutId = id
+            return true
+        }
+        val entry = _uiStateFlow.value.layoutLibrary.firstOrNull { it.id == id && it.problem == null }
+        val file = entry?.record?.json ?: return false
+        prefs.workoutScreenLayoutId = com.swonal.kiosk.model.WorkoutScreenStyle.STANDARD.id
+        prefs.ownLayout.pick(id, file, entry.name)
+        true
+    }
+
+    suspend fun onLayoutLibraryChanged(revision: Long) {
+        refreshLayoutLibrary()
+        emitLocalBroadcast("layouts_updated") { put("revision", revision) }
     }
 
     fun createHouseholdUser(name: String, accentHex: String) {

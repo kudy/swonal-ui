@@ -25,6 +25,8 @@ class BuiltScreen(
     /** The space the arm diagram and the demo share, when the layout has one. */
     val armDemo: ArmDemoCell? = null,
     val panels: List<WidgetPanel> = emptyList(),
+    /** The layout's numbers and bars; null without any. */
+    val values: ValueHost? = null,
     /** Building it failed part way, so the views may be half moved: inflate the screen again. */
     val broken: Boolean = false
 ) {
@@ -64,7 +66,7 @@ object WorkoutScreenArranger {
                     }
                     is ScreenArrangement.Result.Built -> {
                         screen = WorkoutScreenBuilder(binding, drawn.plan).build()
-                        if (drawn.rules.isNotEmpty()) screen.gates = WhenGates(binding, drawn.rules, screen.armDemo)
+                        if (drawn.rules.isNotEmpty()) screen.gates = WhenGates(binding, drawn.rules, screen.armDemo, screen.values)
                         null
                     }
                 }
