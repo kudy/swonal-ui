@@ -87,6 +87,7 @@ import com.swonal.kiosk.model.TelemetryFrame
 import com.swonal.kiosk.model.Units
 import com.swonal.kiosk.model.VbtMetrics
 import com.swonal.kiosk.model.CardMode
+import com.swonal.kiosk.model.TelemetryRow
 import com.swonal.kiosk.model.WorkoutCard
 import com.swonal.kiosk.heartrate.HeartRateButtonContent
 import com.swonal.kiosk.model.WorkoutLayout
@@ -1992,6 +1993,12 @@ class MainActivity : AppCompatActivity() {
                     renderRepAdjust()
                     renderSideCue()
                 } }
+                launch {
+                    repo.cableScaleFlow.collect {
+                        binding.leftCableBar.setScale(it.leftZero, it.span)
+                        binding.rightCableBar.setScale(it.rightZero, it.span)
+                    }
+                }
 
                 // 1b*. COMPLETED REPS: the count's full reps, and beside them the reps an assist made lighter
                 // ("+3 Burnout"). The repository publishes the correction first, so the label never names
@@ -2067,6 +2074,9 @@ class MainActivity : AppCompatActivity() {
                             if (frame != null) repo.trainerCamera.expire(frame)
                         }
                 }
+
+                // Rep bars card: the repository works the reps out, the view draws them
+                launch { repo.repBarsFlow.collect { binding.repBarsView.update(it) } }
 
                 // 2. High-Frequency 30Hz VBT & Symmetry Metrics
                 launch {
@@ -2435,23 +2445,25 @@ class MainActivity : AppCompatActivity() {
             binding.tvWeightCenterInfo.text = centerInfo
         }
 
-        // Kiosk-wide VBT & Symmetry switch, then the lifter's layout (both halves hidden = no strip)
-        val showTelemetry = ui.telemetryDisplayMode == TelemetryDisplayMode.ALWAYS &&
-            (layoutShowsSymmetry || layoutShowsVelocity)
-        // The rest timer takes its spot, except once the weight is on again (the timer still counts). On today's
-        // screen that spot is the strip's, which it only gives back to a strip that shows.
-        val showRest = screen.restRule.showsTimer(ui.restSecondsRemaining > 0, frame.weightEnabled, showTelemetry)
+        // Kiosk-wide VBT & Symmetry switch, then the lifter's layout (both halves hidden = no strip);
+        // Rep bars takes the strip's place
+        val row = TelemetryRow.of(shownLayout, ui.telemetryDisplayMode == TelemetryDisplayMode.ALWAYS)
+        // The rest timer takes the row's spot, except once the weight is on again (the timer still counts). On today's
+        // screen that spot is the row's, which it only gives back to a row that shows.
+        val showRest = screen.restRule.showsTimer(ui.restSecondsRemaining > 0, frame.weightEnabled, row != TelemetryRow.NONE)
         val restVis = if (showRest) View.VISIBLE else View.GONE
         if (binding.restTimerOverlay.visibility != restVis) binding.restTimerOverlay.visibility = restVis
-        // INVISIBLE keeps the strip's height, so the dial below stays put
-        val stripMakesWay = screen.restRule.stripMakesWay(showRest)
-        val targetVis = if (!showTelemetry) View.GONE else if (stripMakesWay) View.INVISIBLE else View.VISIBLE
+        // INVISIBLE keeps the row's height, so the dial below stays put
+        val shown = if (screen.restRule.stripMakesWay(showRest)) View.INVISIBLE else View.VISIBLE
+        val targetVis = if (row == TelemetryRow.SYMMETRY_VELOCITY) shown else View.GONE
         if (binding.telemetryStrip.visibility != targetVis) {
             binding.telemetryStrip.visibility = targetVis
             if (targetVis == View.VISIBLE) {
                 renderVbtHotPath(app.repository.vbtFlow.value, ui)
             }
         }
+        val barsVis = if (row == TelemetryRow.REP_BARS) shown else View.GONE
+        if (binding.repBarsView.visibility != barsVis) binding.repBarsView.visibility = barsVis
 
         renderArmAlignmentBadgeIfChanged(frame, ui)
         updateArmDemo()
@@ -3655,6 +3667,7 @@ class MainActivity : AppCompatActivity() {
         binding.armSetupDiagram.applyPalette(p)
         binding.velocityGaugeView.applyPalette(p)
         screen.values?.applyPalette(p)
+        binding.repBarsView.applyPalette(p)
         binding.routineProgressStrip.applyPalette(p)
 
         // Surface Cards + Material Elevations (gives Light Mode crisp diffused depth)
