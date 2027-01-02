@@ -1367,6 +1367,55 @@ async def test_weight_off_during_the_preset_write_waits_for_that_write_only(monk
     assert bridge.weight_enabled is False and bridge.state == "IDLE_WEIGHT_OFF"
 
 
+async def test_a_weight_off_already_waiting_is_not_kept_by_the_preset_write(monkeypatch):
+    bridge, fake = _mode_bridge(monkeypatch)
+    await bridge.set_exercise(catalog_key="cable-shrug")
+    async with bridge._cmd_lock:
+        change = asyncio.ensure_future(bridge.set_target_weight(10.0, "eccentric", 20))
+        await asyncio.sleep(0)
+        off = asyncio.ensure_future(bridge.disable_resistance())
+        await asyncio.sleep(0.02)
+    with pytest.raises(ValueError, match="Mode not changed"):
+        await asyncio.wait_for(change, 1.0)
+    await asyncio.wait_for(off, 1.0)
+    assert fake.log[:2] == ["preset:short", "disable"]
+
+
+async def test_a_refused_mode_change_puts_the_short_preset_back(monkeypatch):
+    bridge, fake = _mode_bridge(monkeypatch)
+    await bridge.set_exercise(catalog_key="cable-shrug")
+    fake.during_preset = lambda: setattr(bridge, "_offs_pending", 1)
+    with pytest.raises(ValueError, match="Mode not changed"):
+        await bridge.set_target_weight(10.0, "eccentric", 20)
+    fake.during_preset = None
+    bridge._offs_pending = 0
+    for _ in range(40):
+        if fake.log[-1] == "preset:short":
+            break
+        await asyncio.sleep(0.05)
+    assert fake.log == ["preset:short", "preset:normal", "preset:short"]
+
+
+async def test_a_link_lost_during_the_preset_write_is_named_as_such(monkeypatch):
+    bridge, fake = _mode_bridge(monkeypatch)
+    await bridge.set_exercise(catalog_key="cable-shrug")
+    fake.during_preset = lambda: setattr(bridge, "_link_lost", True)
+    with pytest.raises(motor_bridge_mod.MotorLoadRefused) as refused:
+        await bridge.set_target_weight(10.0, "eccentric", 20, require_disengaged=True)
+    assert refused.value.code == "LINK_LOST"
+    assert bridge.profile_mode == "standard" and "profile:eccentric" not in fake.log
+
+
+async def test_weight_on_in_another_mode_sends_the_normal_preset_first(monkeypatch):
+    """A mode set while the board was without a link or with Stock: the engage writes it again."""
+    bridge, fake = _mode_bridge(monkeypatch)
+    await bridge.set_target_weight(10.0, "eccentric", 20)
+    bridge._rep_short_possible = True  # e.g. Stock did calf raises since
+    del fake.log[:]
+    await bridge.enable_resistance()
+    assert fake.log[:3] == ["preset:normal", "profile:eccentric", "enable"]
+
+
 async def test_cancelled_preset_write_leaves_no_mode_change(monkeypatch):
     bridge, fake = _mode_bridge(monkeypatch)
     await bridge.set_exercise(catalog_key="cable-shrug")

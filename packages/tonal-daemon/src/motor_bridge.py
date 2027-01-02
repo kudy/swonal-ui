@@ -4425,6 +4425,10 @@ class MotorBridge:
             except RepPresetNotReset as exc:
                 if require_disengaged:
                     # Coded, so the app owes the load and sends it again instead of dropping it.
+                    if self._link_lost:
+                        raise MotorLoadRefused(
+                            "LINK_LOST", "Motor board link lost (reconnecting): load not applied"
+                        ) from exc
                     refused = MotorLoadRefused("ENGAGED", str(exc))
                     refused.reason = exc.reason
                     raise refused from exc
@@ -6672,7 +6676,8 @@ class MotorBridge:
         self._rep_preset_may_be_set(ctrl)
         if not self._rep_short_possible:
             return
-        reason = self._rep_detection_block_reason()
+        # A WEIGHT OFF waiting already gets the lock without the write below ahead of it.
+        reason = "WEIGHT_OFF_WAITING" if self._offs_pending else self._rep_detection_block_reason()
         if reason is None:
             try:
                 reason = await self._write_rep_preset_unlocked(
@@ -6688,6 +6693,8 @@ class MotorBridge:
         if reason is None:
             return
         logger.info("Mode change refused: rep detection preset not reset (%s)", reason)
+        # Still Standard: a calf raise or shrug gets the short one back, should the normal one be out.
+        self._schedule_rep_detection_resend("mode change refused")
         if reason == "ENGAGED":
             raise RepPresetNotReset(
                 "Turn the weight off to change the mode: rep counting has to be reset first"
