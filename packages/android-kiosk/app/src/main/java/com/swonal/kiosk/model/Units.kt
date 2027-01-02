@@ -302,8 +302,8 @@ object Units {
         return String.format(Locale.US, "%.1f", converted)
     }
 
-    fun cableTravelPercent(position: Double): Float {
-        return ((position / MAX_CABLE_POSITION) * 100.0).coerceIn(0.0, 100.0).toFloat()
+    fun cableTravelPercent(position: Double, zero: Double = 0.0, span: Double = MAX_CABLE_POSITION): Float {
+        return (((position - zero) / span) * 100.0).coerceIn(0.0, 100.0).toFloat()
     }
 
     /** Epley 1RM. A set with no completed reps proves nothing about strength, so it estimates 0. */
@@ -394,7 +394,7 @@ object Units {
                     accessory = item.accessory, autoWeight = item.autoWeight,
                     sourceSet = target?.sourceSet ?: item.sourceSet,
                     programLoadPct = target?.programLoadPct ?: item.programLoadPct,
-                    note = target?.note ?: item.note
+                    note = target?.note ?: item.note, programSide = item.programSide
                 )
                 if (runsPerSide(item, isOneSide)) {
                     result += step.copy(side = 1, restSeconds = minOf(step.restSeconds, SWITCH_SIDES_REST_SECONDS))
