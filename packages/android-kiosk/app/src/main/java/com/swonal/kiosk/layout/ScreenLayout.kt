@@ -7,11 +7,11 @@ sealed class LayoutItem {
     abstract val minWidthDp: Int
     abstract val minHeightDp: Int
 
-    /** [whenAll]: the file's `when`, the conditions that must all hold for the widget to be seen; empty: always. */
+    /** [whenAny]: the file's `when`, any one of these conditions shows the widget; empty: always. */
     data class Widget(
         val widget: LayoutWidget,
         val version: WidgetVersion = widget.defaultVersion,
-        val whenAll: Set<WhenCondition> = emptySet()
+        val whenAny: Set<WhenCondition> = emptySet()
     ) : LayoutItem() {
         override val minWidthDp: Int get() = version.minWidthDp
         override val minHeightDp: Int get() = version.minHeightDp
@@ -132,7 +132,7 @@ data class ScreenLayout(
         listOf(guided, freeLift)
             .flatMap { screens -> LayoutMoment.values().flatMap { screens.at(it).items } }
             .flatMap { it.reached }
-            .groupBy({ it.widget }, { it.whenAll })
+            .groupBy({ it.widget }, { it.whenAny })
             .mapValues { it.value.distinct() }
 
     /** The `when` to draw for each widget that has one. A widget has one view, so only one that is the same everywhere. */
@@ -152,7 +152,7 @@ data class ScreenLayout(
     private fun AreaSet.withoutRules(): AreaSet = copy(rows = rows.mapValues { (_, list) ->
         list.map { row ->
             LayoutRow(row.columns.map { column ->
-                column.map { if (it is LayoutItem.Widget) it.copy(whenAll = emptySet()) else it }
+                column.map { if (it is LayoutItem.Widget) it.copy(whenAny = emptySet()) else it }
             })
         }
     })
