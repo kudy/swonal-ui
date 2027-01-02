@@ -104,6 +104,43 @@ class CableRangeModelTest {
     }
 
     @Test
+    fun `settling in before the first rep is not a rep`() {
+        move(220.0, on = false)
+        hold()
+        move(190.0)
+        move(410.0)
+        move(380.0)
+        assertTrue(fillLeft() in 75f..99f, "${fillLeft()} ${model.scale}")
+        move(190.0)
+        move(230.0)
+        assertEquals(CableScale(190.0, 190.0, 220.0), model.scale)
+    }
+
+    @Test
+    fun `standing still at the top of the first squat keeps the bar full`() {
+        move(400.0, on = false)
+        hold()
+        move(160.0)
+        move(390.0)
+        hold()
+        assertEquals(95f, fillLeft(), 0.001f)
+        move(160.0)
+        move(200.0)
+        assertEquals(CableScale(160.0, 160.0, 230.0), model.scale)
+    }
+
+    @Test
+    fun `a pause low in the first rep does not turn the bar around`() {
+        move(300.0, on = false)
+        hold()
+        move(480.0)
+        move(290.0)
+        hold()
+        move(245.0)
+        assertEquals(0f, fillLeft(), 0.001f)
+    }
+
+    @Test
     fun `one side working gives both the same span and leaves the other empty`() {
         move(200.0, 190.0)
         hold()

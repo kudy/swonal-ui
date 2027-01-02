@@ -28,7 +28,8 @@ data class CableScale(val leftZero: Double, val rightZero: Double, val span: Dou
  *   that rest the top instead.
  * - Once the cable has gone there and back (two strokes), the smaller stroke is the range: its in end is
  *   the zero, its length the span. So a pull from the arm to the start, or letting the handles back
- *   afterwards, isn't taken for a rep. The zero follows the latest rep; the span is the set's largest.
+ *   afterwards, isn't taken for a rep. A stroke twice as long as the one before makes that one settling in, no rep:
+ *   the way back decides. The zero follows the latest rep; the span is the set's largest.
  * - Weight off keeps the range once a rep is known (only the strokes in progress are dropped); a new set ([SetRepTracker.generation])
  *   drops everything.
  *
@@ -74,6 +75,8 @@ class CableRangeModel {
         private var rest = Double.NaN
         /** Has been out from [rest]: coming in past it then is the end of a rep, not a move that goes in first. */
         private var wentOut = false
+        /** The first move went in from [rest]: that is the top, and standing still near it is no new start. */
+        private var topFirst = false
         private var learned = false
 
         private var stillAt = Double.NaN
@@ -99,6 +102,7 @@ class CableRangeModel {
             zero = if (out) position else 0.0
             rest = if (out) position else Double.NaN
             wentOut = false
+            topFirst = false
         }
 
         /**
@@ -122,13 +126,19 @@ class CableRangeModel {
             if (stillAt.isNaN() || abs(position - stillAt) > STILL_BAND) {
                 stillAt = position
                 stillSinceMs = nowMs
-            } else if (nowMs - stillSinceMs >= STILL_MS && position > AT_ARM && (rest.isNaN() || position < rest - STILL_BAND)) {
+            } else if (nowMs - stillSinceMs >= STILL_MS && position > AT_ARM && (rest.isNaN() || position < rest - (if (topFirst) INWARD else STILL_BAND))) {
+                // Having been out from the last rest still counts: a pause low in the rep starts no new move
+                val out = wentOut
                 startAt(position)
+                wentOut = out
             }
             // Gone well in from the rest before any rep: the rest was the top (a squat stood up).
             if (rest.isNaN()) return
             if (position > rest + TURN) wentOut = true
-            if (!wentOut && position < rest - INWARD) zero = max(0.0, rest - CableScale.ARM.span)
+            if (!wentOut && position < rest - INWARD) {
+                topFirst = true
+                zero = max(0.0, rest - CableScale.ARM.span)
+            }
         }
 
         private fun followStrokes(position: Double) {
@@ -155,7 +165,7 @@ class CableRangeModel {
         }
 
         private fun onStroke(inEnd: Double, length: Double) {
-            if (lastLength > 0.0) {
+            if (lastLength * 2 >= length) {
                 val shorter = min(length, lastLength)
                 val shorterIn = if (length <= lastLength) inEnd else lastIn
                 // Under half the set's rep it is a wobble or a partial: it moves nothing.
