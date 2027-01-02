@@ -104,7 +104,8 @@ import {
   modeSupportsModifier,
 } from '../types';
 import { soundEngine } from '../utils/soundEngine';
-import { sidesOf, sidesTag, upNextLabel } from '../utils/sidesLabel';
+import { programSideTag, sidesOf, sidesTag, upNextLabel } from '../utils/sidesLabel';
+import { safetyCutoutText } from '../utils/safetyCutoutText';
 import { armsMatchExercise, formatArmTarget } from '../utils/armPositions';
 import { resolveAccessory } from '../utils/accessories';
 import { routineSetLine, switchSidesHint, upNextSideSuffix } from '../utils/perSide';
@@ -1549,14 +1550,10 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
               <AlertTriangle size={28} className="text-red-400 shrink-0" />
               <div>
                 <p className="text-lg font-black tracking-wide">
-                  SAFETY CUTOUT TRIGGERED: {safetyEvent.reason}
+                  {safetyCutoutText(safetyEvent).title}
                 </p>
                 <p className="text-sm opacity-90">
-                  Resistance safely disabled
-                  {safetyEvent.delta !== undefined
-                    ? ` (Bar cable imbalance Δ ${safetyEvent.delta})`
-                    : ''}
-                  . Level the bar before re-engaging weight.
+                  {safetyCutoutText(safetyEvent).body}
                 </p>
               </div>
             </div>
@@ -1638,12 +1635,12 @@ export const KioskView: React.FC<{ swonal: SwonalHookReturn }> = ({ swonal }) =>
                     {activeExercise.muscleGroup}
                   </span>
                 )}
-                {sidesTag(sidesOf(activeExercise)) && (
+                {(programSideTag(currentStep) ?? sidesTag(sidesOf(activeExercise))) && (
                   <span
                     className="px-3 py-1 rounded-full border text-xs font-extrabold uppercase tracking-wider whitespace-nowrap shrink-0"
                     style={{ borderColor: 'var(--accent-primary)', color: 'var(--accent-ink)' }}
                   >
-                    {sidesTag(sidesOf(activeExercise))}
+                    {programSideTag(currentStep) ?? sidesTag(sidesOf(activeExercise))}
                   </span>
                 )}
                 {freeLiftSide !== null && (

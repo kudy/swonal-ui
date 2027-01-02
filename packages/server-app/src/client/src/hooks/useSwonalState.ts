@@ -256,6 +256,7 @@ export function flattenTemplateBlocks(blocks: WorkoutBlock[], isOneSide: IsOneSi
           accessory: item.accessory ?? null,
           autoWeight: item.autoWeight === true,
           side,
+          programSide: item.programSide,
         });
       }
     };
@@ -2055,6 +2056,7 @@ export function useSwonalState() {
             setSafetyEvent({
               reason: String(msg.reason || 'SAFETY_CUTOUT'),
               delta: typeof msg.delta === 'number' ? msg.delta : undefined,
+              profileMode: typeof msg.profile_mode === 'string' ? msg.profile_mode : undefined,
               timestamp: Date.now(),
             });
             soundEngine.playSafetyCutout(activeProviderIdRef.current, activeUserIdRef.current);
@@ -2099,7 +2101,7 @@ export function useSwonalState() {
             const current = loggedSetMatchRef.current;
             if (
               msg.type === 'set_logged' &&
-              isLoggedForCurrentSet(msg.setLog, current.sessionId, current.exerciseId)
+              isLoggedForCurrentSet(msg.setLog, current.sessionId, current.exerciseId, msg.keepsCount === true)
             ) {
               // Another client (or this one) logged the current set: its held reps are used up,
               // and an open "No reps counted" prompt for it would log it a second time.

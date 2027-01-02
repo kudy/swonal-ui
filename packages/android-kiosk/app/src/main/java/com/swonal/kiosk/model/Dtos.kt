@@ -328,7 +328,12 @@ data class WorkoutBlockItem(
      * exercise: on for a "one-side" move ([ExerciseFields.SIDES_ONE_SIDE]), off otherwise. false opts a
      * one-side move out (one step per set); true opts any move in. See [Units.flattenTemplateBlocks].
      */
-    val perSide: Boolean? = null
+    val perSide: Boolean? = null,
+    /**
+     * "left" or "right" on an item made from a library program row for that side. Display only: it never
+     * splits, pairs or logs sets ([RoutineStep.side] does).
+     */
+    val programSide: String? = null
 )
 
 @Serializable
@@ -376,7 +381,9 @@ data class RoutineStep(
     val programLoadPct: Double? = null,
     val note: String? = null,
     /** 1 or 2 on the two steps of a per-side set ([WorkoutBlockItem.perSide]); null on any other step. */
-    val side: Int? = null
+    val side: Int? = null,
+    /** "left" or "right" from a library program row ([WorkoutBlockItem.programSide]); display only. */
+    val programSide: String? = null
 ) {
     // Reduced and timed steps still load personalized weights, but don't train the saved
     // rep-goal weight or use up this exercise's First Set Only allowance.
@@ -798,7 +805,9 @@ data class CoachAskResponse(
 data class SafetyEvent(
     val reason: String = "SAFETY_CUTOUT",
     val delta: Double? = null,
-    val timestamp: Double = 0.0
+    val timestamp: Double = 0.0,
+    /** The weight mode it happened in, where the daemon says so (MOTOR_BOARD_WEIGHT_OFF). */
+    val profileMode: String? = null
 )
 
 @Serializable
@@ -925,7 +934,8 @@ object WsMessageParser {
                     event = SafetyEvent(
                         reason = obj["reason"]?.jsonPrimitive?.content ?: "SAFETY_CUTOUT",
                         delta = obj["delta"]?.jsonPrimitive?.doubleOrNull,
-                        timestamp = obj["timestamp"]?.jsonPrimitive?.doubleOrNull ?: 0.0
+                        timestamp = obj["timestamp"]?.jsonPrimitive?.doubleOrNull ?: 0.0,
+                        profileMode = obj["profile_mode"]?.jsonPrimitive?.contentOrNull
                     )
                 )
                 "handle_event" -> WsInboundMessage.Handle(

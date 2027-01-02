@@ -118,6 +118,8 @@ export interface WorkoutBlockItem {
    * do); false = one side only; true = both sides for any move.
    */
   perSide?: boolean | null;
+  /** 'left' or 'right' on an item from a library program row for that side. Display only. */
+  programSide?: 'left' | 'right' | null;
 }
 
 export interface WorkoutBlock {
@@ -288,6 +290,8 @@ export interface StepLoadStatus {
 export interface SafetyEvent {
   reason: string;
   delta?: number;
+  /** The weight mode it happened in, where the daemon says so (MOTOR_BOARD_WEIGHT_OFF). */
+  profileMode?: string;
   timestamp: number;
 }
 
@@ -384,6 +388,8 @@ export interface RoutineStep {
   autoWeight?: boolean;
   /** 1 or 2: this step is that side of a one-side move's set (see utils/perSide.ts); null otherwise. */
   side?: 1 | 2 | null;
+  /** A library program row's side (WorkoutBlockItem.programSide); display only. */
+  programSide?: 'left' | 'right' | null;
 }
 
 export interface HomeAssistantEventRecord {
