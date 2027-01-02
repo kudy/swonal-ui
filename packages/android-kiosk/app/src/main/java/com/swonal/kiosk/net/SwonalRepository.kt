@@ -3681,15 +3681,16 @@ class SwonalRepository(
             if (live) heldSet = setRepTracker.replaced?.let { heldSetLocked(ui, it) }
             if (live) {
                 val clock = assistedRepClockForTest
+                val frameAtMs = if (clock == null) arrivedAtMs else clock()
                 assistedRepTracker.onFrame(
                     frame.weightEnabled, frame.linkLost, frame.targetWeightLb, frame.profileMode,
                     frame.motorBaseWeightLb, frame.spottedWeightLb, setRepTracker.countedReps,
-                    setRepTracker.generation, setRepTracker.countId, if (clock == null) arrivedAtMs else clock(),
+                    setRepTracker.generation, setRepTracker.countId, frameAtMs,
                     setRepTracker.carriedReps
                 )
                 if (sourceSwitched) repBars.restart()
                 repBars.onSample(
-                    if (clock == null) arrivedAtMs else clock(), frame.weightEnabled,
+                    frameAtMs, frame.weightEnabled,
                     frame.snapshot || frame.linkLost || frame.startPointMoved, frame.appliedResistanceLb,
                     frame.leftCable.position, frame.rightCable.position
                 )
