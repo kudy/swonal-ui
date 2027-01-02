@@ -471,7 +471,8 @@ async def test_turned_off_sends_nothing_and_refuses_no_mode(monkeypatch, enabled
     await bridge.set_target_weight(10.0, "eccentric", 20)
     await bridge.enable_resistance()
     await bridge.set_target_weight(10.0, "chains", 20)  # weight on, as with it never built
-    assert fake.log == ["profile:eccentric", "enable", "profile:chains"]
+    # (The enable writes the profile again right before it.)
+    assert fake.log == ["profile:eccentric", "profile:eccentric", "enable", "profile:chains"]
 
 
 async def test_sends_preset_once_per_change_with_weight_off(monkeypatch, caplog):
@@ -1257,7 +1258,8 @@ async def test_routine_calf_raise_curl_eccentric_calf_raise(monkeypatch):
     await bridge.set_exercise(catalog_key="biceps-curl")
     await bridge.set_target_weight(10.0, "eccentric", 20, require_disengaged=True)
     await bridge.enable_resistance()
-    assert fake.log == ["preset:normal", "profile:eccentric", "enable"]
+    # The enable writes the mode again right before it; the board already has the normal preset.
+    assert fake.log == ["preset:normal", "profile:eccentric", "profile:eccentric", "enable"]
     await bridge.disable_resistance()
     fake.log.clear()
     await bridge.set_exercise(catalog_key="resisted-calf-raise")  # still Eccentric: normal
