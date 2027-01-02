@@ -53,10 +53,17 @@ describe('the web client asks for step loads and never turns the weight off to m
 
   it("turns the weight off only for the lifter's own Weight Off", () => {
     const uses = hook.split('disable_weight').length - 1;
-    // setWeightEnabled's, and the dial toggle's on a move done off the Tonal (a tap there never engages).
-    expect(uses).toBe(2);
+    // setWeightEnabled's, and the dial toggle's: on a move done off the Tonal, and for a tap that means WEIGHT OFF.
+    expect(uses).toBe(3);
     expect(callback('setWeightEnabled')).toContain("sendWs({ type: enabled ? 'enable_weight' : 'disable_weight' });");
     expect(callback('toggleWeight')).toMatch(/if \(isOffTonal\(activeExercise\)\) \{\s*const off = sendWs\(\{ type: 'disable_weight' \}\);/);
+  });
+
+  it('a tap with the weight on, or right after one that turned it off, goes out as WEIGHT OFF, not as a toggle', () => {
+    const body = callback('toggleWeight');
+    expect(body).toMatch(/if \(telemetry\.weight_enabled \|\| meansWeightOffAgain\(weightOffTapAtRef\.current, now\)\) \{\s*weightOffTapAtRef\.current = now;\s*const off = sendWs\(\{ type: 'disable_weight' \}\);/);
+    expect(body.indexOf('meansWeightOffAgain(')).toBeLessThan(body.indexOf("sendWs({ type: 'toggle_weight' })"));
+    expect(callback('setWeightEnabled')).toContain('if (!enabled) weightOffTapAtRef.current = performance.now();');
   });
 
   it('sends a step_load where the server holds step loads (a kiosk), else the two loads flagged', () => {

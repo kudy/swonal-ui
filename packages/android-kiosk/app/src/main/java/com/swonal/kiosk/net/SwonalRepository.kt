@@ -2082,6 +2082,8 @@ class SwonalRepository(
     @Volatile
     private var launchRestoreSawWeightOff = false
     private val lastEnableTapMs = AtomicLong(0L)
+    /** When a tap on the dial last turned the weight off, on [monotonicNowMs]'s clock ([WEIGHT_OFF_TAP_MS]). */
+    private val lastWeightOffTapMs = AtomicLong(0L)
     /**
      * When a Smart Handle `toggle_weight` press arrived with the weight reading off (monotonic): the
      * daemon engages on it by itself, before any frame here shows it ([lastEngageRequestAtMs]).
@@ -5097,9 +5099,22 @@ class SwonalRepository(
      * Explicit idempotent engage/disengage:
      * - If either server or local telemetry reports engaged, or the motor software isn't answering
      *   ([isMotorSoftwareUnreachable]) -> ALWAYS disengage immediately (zero debounce), as a WEIGHT OFF press
+     * - If a tap turned the weight off less than [WEIGHT_OFF_TAP_MS] ago -> disengage again, never engage
      * - If idle -> requires unlocked auth, acknowledged safetyEvent, and 350ms enable debounce, then sends `enable_weight`
      */
-    fun toggleWeight() = toggleWeight(motorUnreachable = isMotorSoftwareUnreachable())
+    fun toggleWeight() {
+        // Another tap this soon after one that turned the weight off means WEIGHT OFF again: by now the motor
+        // can read off, and the tap would turn the weight back on. Each such tap counts anew.
+        val now = monotonicNowMs()
+        val offTap = lastWeightOffTapMs.get()
+        val motorUnreachable = isMotorSoftwareUnreachable()
+        if (isWeightCurrentlyEngaged() || motorUnreachable || (offTap > 0L && now - offTap < WEIGHT_OFF_TAP_MS)) {
+            lastWeightOffTapMs.set(now)
+            disableWeight(reportIfUnanswered = true)
+            return
+        }
+        toggleWeight(motorUnreachable = false)
+    }
 
     /**
      * [toggleWeight] with [isMotorSoftwareUnreachable] as the caller read it, so a caller that
@@ -15770,6 +15785,8 @@ class SwonalRepository(
         private const val TELEMETRY_LIVE_MS = 2_500L
         /** How often [motorUnreachableFlow] checks [isMotorSoftwareUnreachable]. */
         private const val MOTOR_UNREACHABLE_CHECK_MS = 250L
+        /** A dial tap this soon after one that turned the weight off means WEIGHT OFF again. */
+        private const val WEIGHT_OFF_TAP_MS = 600L
         /**
          * How long after [start] [isMotorSoftwareUnreachable] waits for a first frame: the daemon may
          * still be coming up (a Magisk boot script, after the kiosk's own start).

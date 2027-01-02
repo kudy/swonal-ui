@@ -2283,6 +2283,44 @@ class StepChangeWeightOffTest {
         assertTrue(disabledBeforeAttachment(), "disable before the attachment: ${commandTypes()}")
     }
 
+    @Test
+    fun `quick taps on the dial that turn the weight off never turn it back on`() = withRepo {
+        startRepo()
+        val on = AtomicBoolean(true)
+        whileDaemonStreamsLive(on) {
+            clearCommands()
+            repo.toggleWeight()
+            // The motor is off, and shown off, before the next taps
+            on.set(false)
+            withTimeout(5_000) { while (repo.isWeightCurrentlyEngaged()) delay(5) }
+            // Longer together than the pause after one tap: each tap counts anew
+            repeat(5) {
+                repo.toggleWeight()
+                delay(200)
+            }
+            assertTrue(motorLog().none { it == "enable_weight" }, "${motorLog()}")
+            assertTrue(commandTypes().count { it == "disable_weight" } >= 6, "${commandTypes()}")
+            // A tap of its own, later, engages as always
+            delay(700)
+            repo.toggleWeight()
+            withTimeout(5_000) { while ("enable_weight" !in motorLog()) delay(20) }
+        }
+    }
+
+    @Test
+    fun `a phone's Weight On right after a tap that turned the weight off is not turned into a WEIGHT OFF`() = withRepo {
+        startRepo()
+        val on = AtomicBoolean(true)
+        whileDaemonStreamsLive(on) {
+            repo.toggleWeight()
+            on.set(false)
+            withTimeout(5_000) { while (repo.isWeightCurrentlyEngaged()) delay(5) }
+            clearCommands()
+            repo.setWeightEnabled(true)
+            withTimeout(5_000) { while ("enable_weight" !in motorLog()) delay(20) }
+        }
+    }
+
     /**
      * Like [whileDaemonStreams], with the weight the frames report read from [weightOn] each time,
      * so the daemon can engage (a Smart Handle press) while [body] runs.

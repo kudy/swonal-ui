@@ -1,3 +1,4 @@
+import { meansWeightOffAgain } from '../utils/weightTap';
 import { canLogRoutineSet, invalidateWorkoutData, startOwnerMatches, verifyWorkoutRevision, canLoadExercise, sessionMatchesStart, workoutRevision } from '../utils/workoutStart';
 import { useProgramInterval } from './useProgramInterval';
 import { requiresProgramTargets } from '../../../routineCompatibility';
@@ -2205,6 +2206,9 @@ export function useSwonalState() {
     [sendWs, noteWeightClamp, weightChangePct, telemetry.profile_mode, activeExercise, showMotorNotice]
   );
 
+  /** When the lifter last turned the weight off here (meansWeightOffAgain), on performance.now()'s clock. */
+  const weightOffTapAtRef = useRef<number | null>(null);
+
   // A safety notice is cleared only once the request went out: one that couldn't be sent leaves it showing, and
   // says the connection is down.
   const toggleWeight = useCallback((): boolean => {
@@ -2216,6 +2220,16 @@ export function useSwonalState() {
       if (!off) showMotorNotice(NOT_CONNECTED);
       else if (!telemetry.weight_enabled) showMotorNotice(OFF_TONAL_WEIGHT_ON_REFUSED);
       else setSafetyEvent(null);
+      return off;
+    }
+    // Never a toggle either with the weight shown on, or for the second of two quick taps that turned it off: by the
+    // time it arrives the motor may read off, and a toggle would turn the weight back on.
+    const now = performance.now();
+    if (telemetry.weight_enabled || meansWeightOffAgain(weightOffTapAtRef.current, now)) {
+      weightOffTapAtRef.current = now;
+      const off = sendWs({ type: 'disable_weight' });
+      if (off) setSafetyEvent(null);
+      else showMotorNotice(NOT_CONNECTED);
       return off;
     }
     const sent = sendWs({ type: 'toggle_weight' });
@@ -2230,6 +2244,7 @@ export function useSwonalState() {
         showMotorNotice(OFF_TONAL_WEIGHT_ON_REFUSED);
         return false;
       }
+      if (!enabled) weightOffTapAtRef.current = performance.now();
       const sent = sendWs({ type: enabled ? 'enable_weight' : 'disable_weight' });
       if (sent) setSafetyEvent(null);
       else showMotorNotice(NOT_CONNECTED);
