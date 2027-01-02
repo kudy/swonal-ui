@@ -2086,6 +2086,10 @@ class SwonalRepository(
      */
     @Volatile
     private var engageBlockedWhileAsleep = false
+    private val _asleepFlow = MutableStateFlow(false)
+
+    /** True while Sleep blanks the screen (kiosk engaging refused); false again on wake. */
+    val asleepFlow: StateFlow<Boolean> = _asleepFlow.asStateFlow()
     private val autoSelectedLibrespot = AtomicBoolean(false)
 
     private val serverSocketLock = Any()
@@ -3233,7 +3237,7 @@ class SwonalRepository(
                 } else {
                     lastServerLiveFrame = msg.frame
                     handleTelemetryFrame(msg.frame, TelemetrySource.SERVER, fromPairedKiosk = msg.fromPairedKiosk) {
-                        noteServerDaemonAccessory(msg.frame)
+                        noteServerDaemonAccessory(msg.frame, msg.fromPairedKiosk)
                     }
                 }
             }
@@ -5203,6 +5207,7 @@ class SwonalRepository(
 
     fun setEngageBlockedWhileAsleep(blocked: Boolean) {
         engageBlockedWhileAsleep = blocked
+        _asleepFlow.value = blocked
     }
 
     fun isEngageBlockedForPowerAction(): Boolean {
@@ -9020,8 +9025,18 @@ class SwonalRepository(
      * send or follow another client's change ([MotorAccessoryGate.noteReported]). Re-sending rather than re-resolving keeps an
      * attachment picked by hand. Before this Kiosk has told the motor anything,
      * [syncMotorAccessoryAfterHydration] does the first send.
+     *
+     * With a daemon on this Tonal ([localDaemonExpected]), a frame the server relayed from a paired
+     * kiosk ([fromPairedKiosk]) is this Kiosk's own sent back late, or another Tonal's. Either way it
+     * settles and changes nothing here: the local link already reported what this motor has, and the
+     * echo of a daemon restart would read as another client picking HANDLES and drop the bar that is
+     * held until the motor board is back.
      */
-    private fun noteServerDaemonAccessory(frame: TelemetryFrame) {
+    private fun noteServerDaemonAccessory(frame: TelemetryFrame, fromPairedKiosk: Boolean) {
+        if (fromPairedKiosk && localDaemonExpected()) {
+            serverLastSeenAccessory = frame.accessory
+            return
+        }
         val first = checkServerDaemonAccessory
         if (first) {
             checkServerDaemonAccessory = false
@@ -14936,7 +14951,7 @@ class SwonalRepository(
                     exerciseName = ui.activeExercise?.name,
                     currentWeightLb = telemetry.targetWeightLb,
                     repCount = telemetry.repCount,
-                    meanVelocity = vbt.currentVelocityCmSec,
+                    meanVelocity = Units.convertVelocity(vbt.currentSpeedInS, "KG"),
                     velocityDropPct = vbt.velocityDropPct,
                     weightLimits = limits,
                     barTotal = ui.activeBarMove
