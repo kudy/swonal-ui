@@ -33,9 +33,9 @@ enum class WhenCondition(val id: String, val shows: String) {
  * Which of a screen's widgets with a `when` are to be seen. It only says what is drawn. It runs on every telemetry
  * frame, so it allocates nothing.
  */
-class WhenRules(rules: Map<LayoutWidget, Set<WhenCondition>>) {
+class WhenRules(rules: Map<WidgetKey, Set<WhenCondition>>) {
     /** The widgets with a rule; bit `i` of [shown] is for the `i`th of them. */
-    val widgets: List<LayoutWidget> = rules.keys.toList()
+    val widgets: List<WidgetKey> = rules.keys.toList()
     private val needs = IntArray(widgets.size) { i -> rules.getValue(widgets[i]).fold(0) { all, c -> all or c.bit } }
 
     /** The same rule as for `setup`, in its own instance: a tap on the demo is no reading of the arms. */

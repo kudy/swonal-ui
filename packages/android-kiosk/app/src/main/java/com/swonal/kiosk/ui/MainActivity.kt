@@ -70,6 +70,8 @@ import com.swonal.kiosk.model.ArmDemoSwap
 import com.swonal.kiosk.model.ArmsAsk
 import com.swonal.kiosk.model.armsInPlace
 import com.swonal.kiosk.layout.WhenRules
+import com.swonal.kiosk.layout.LiveReadings
+import com.swonal.kiosk.heartrate.isFor
 import com.swonal.kiosk.ui.views.RuleGate
 import com.swonal.kiosk.model.ArmSetupDiagram
 import com.swonal.kiosk.model.ArmSetupDiagramState
@@ -293,6 +295,8 @@ class MainActivity : AppCompatActivity() {
     private var layoutGate = WorkoutLayoutGate()
     /** How the layout file arranged the screen ([WorkoutScreenArranger]). */
     private var screen = BuiltScreen()
+    /** Filled again for every frame ([updateValues]). */
+    private val readings = LiveReadings()
     private val shownLayout: WorkoutLayout get() = layoutGate.applied
     /** Whether the AI coach bar can show ([KioskUiState.coachConfigured]), held like [layoutGate]. */
     private val coachBarGate = WeightOffGate(false)
@@ -1199,6 +1203,7 @@ class MainActivity : AppCompatActivity() {
         binding.tvSymmetryHeader.typeface = sansBlack
         binding.armGraphs.setTypeface(sansBold)
         binding.tvVelocityHeader.typeface = sansBlack
+        screen.values?.applyTypeface(sansBold)
         listOf(
             binding.btnModeStandard,
             binding.btnModeEccentric,
@@ -1937,11 +1942,12 @@ class MainActivity : AppCompatActivity() {
 
                 // The arm diagram's space: its one-second wait, readings going stale and the screen going to sleep
                 // happen without a telemetry frame or a state change.
-                if (screen.armDemo != null || screen.gates != null) {
+                if (screen.armDemo != null || screen.gates != null || screen.values != null) {
                     launch {
                         while (true) {
                             updateArmDemo()
                             updateWhenRules()
+                            updateValues()
                             delay(ARM_DEMO_CHECK_MS)
                         }
                     }
@@ -2056,13 +2062,10 @@ class MainActivity : AppCompatActivity() {
                 }
 
                 // 1d. Live Heart Rate & Wearable status pill (filtered to active lifter)
-                fun visibleHeartRate(live: com.swonal.kiosk.heartrate.HeartRateLiveSnapshot?): com.swonal.kiosk.heartrate.HeartRateLiveSnapshot? {
-                    val activeId = repo.uiStateFlow.value.activeUser?.id
-                    return if (live != null && activeId != null && live.userId != null && live.userId != activeId) null else live
-                }
                 launch {
                     repo.liveHeartRateFlow.collect { live ->
                         renderHeartRatePill(visibleHeartRate(live), app.bleHeartRateMonitor.status.value)
+                        updateValues()
                     }
                 }
                 launch {
@@ -2102,6 +2105,7 @@ class MainActivity : AppCompatActivity() {
                 launch {
                     repo.vbtFlow.collect { vbt ->
                         renderVbtHotPath(vbt, repo.uiStateFlow.value)
+                        updateValues()
                     }
                 }
 
@@ -2486,6 +2490,7 @@ class MainActivity : AppCompatActivity() {
         renderArmAlignmentBadgeIfChanged(frame, ui)
         updateArmDemo()
         updateWhenRules()
+        updateValues()
         renderAccessoryButtonsIfChanged(frame.accessory)
         renderDynamicModeButtonsIfChanged(
             frame.profileMode,
@@ -3306,6 +3311,27 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
+    /** The heart rate the screen may show: the pill's and a layout's. */
+    private fun visibleHeartRate(live: com.swonal.kiosk.heartrate.HeartRateLiveSnapshot?) =
+        live?.takeIf { it.isFor(app.repository.uiStateFlow.value.activeUser?.id) }
+
+    /**
+     * Gives a layout's numbers and bars the readings as they are now. Only what is drawn; they redraw when what they
+     * show changes. Cheap enough for every telemetry frame.
+     */
+    private fun updateValues() {
+        val values = screen.values ?: return
+        val repo = app.repository
+        val ui = repo.uiStateFlow.value
+        val frame = repo.telemetryFlow.value
+        val live = !frame.snapshot && !frame.linkLost && repo.armReadingsLive()
+        readings.set(
+            live, frame, repo.vbtFlow.value, visibleHeartRate(repo.liveHeartRateFlow.value),
+            ui.activeUser?.id, ui.activeExercise?.id, ui.activeUnit
+        )
+        values.show(readings)
+    }
+
     /** Not the last move's picture while the next one loads: also not one still on its way. */
     private fun clearArmDemoPicture() {
         binding.ivFormDemo.dispose()
@@ -3662,6 +3688,7 @@ class MainActivity : AppCompatActivity() {
         binding.armGraphs.applyPalette(p)
         binding.armSetupDiagram.applyPalette(p)
         binding.velocityGaugeView.applyPalette(p)
+        screen.values?.applyPalette(p)
         binding.repBarsView.applyPalette(p)
         binding.routineProgressStrip.applyPalette(p)
 
