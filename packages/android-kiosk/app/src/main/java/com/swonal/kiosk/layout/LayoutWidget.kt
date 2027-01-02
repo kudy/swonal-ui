@@ -144,7 +144,8 @@ enum class LayoutWidget(
     MODES(
         "modes", "Standard, Eccentric, Chains, Smart Flex, Spotter, Burnout, and the mode's percentage",
         LayoutLevel.Reachable(),
-        rows("buttons", 300, 218),
+        // row: six buttons of 72 dp with the "+" and the gaps, under the description and percentage lines.
+        rows("buttons", 300, 218) + rows("row", 490, 114),
         listOf(
             "btnModeStandard", "btnModeEccentric", "btnModeChains", "btnModeSmartFlex", "btnModeSpotter", "btnModeBurnout",
             "tvModeDescription", "tvModeHeader", "tvAssistHeader", "modifierControlRow", "experimentalModesRow"
@@ -234,6 +235,12 @@ enum class LayoutWidget(
         listOf("velocityColumn"),
         WorkoutCard.VELOCITY
     ),
+    ARM_GRAPHS(
+        "arm-graphs", "How far and how fast each arm pulled in the set, as two graphs",
+        LayoutLevel.Optional,
+        rows("lines", 360, 100),
+        listOf("armGraphs")
+    ),
     UP_NEXT(
         "up-next", "The next exercise",
         LayoutLevel.Optional,
@@ -259,7 +266,8 @@ enum class LayoutWidget(
         "heart-rate", "Heart rate from a wearable",
         LayoutLevel.Optional,
         rows("button", 240, 48),
-        listOf("btnHeartRatePill")
+        listOf("btnHeartRatePill", "btnHeartRateTop"),
+        WorkoutCard.HEART_RATE
     ),
     MUSIC(
         "music", "What's playing, and controls",

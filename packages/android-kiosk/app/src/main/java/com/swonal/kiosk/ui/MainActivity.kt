@@ -15,6 +15,9 @@ import android.graphics.drawable.LayerDrawable
 import android.media.AudioManager
 import android.os.Bundle
 import android.os.SystemClock
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.RelativeSizeSpan
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -41,6 +44,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
+import coil.dispose
 import coil.load
 import com.swonal.kiosk.BuildConfig
 import com.swonal.kiosk.R
@@ -52,6 +56,7 @@ import com.swonal.kiosk.audio.VolumeKeyAdoption
 import com.swonal.kiosk.databinding.ActivityKioskBinding
 import com.swonal.kiosk.model.AccessoryCatalog
 import com.swonal.kiosk.model.ArmAlignmentHelper
+import com.swonal.kiosk.model.ArmAlignmentState
 import com.swonal.kiosk.model.BarTotalNotice
 import com.swonal.kiosk.model.BarWeight
 import com.swonal.kiosk.db.history.BarHistoryQueries
@@ -60,6 +65,9 @@ import com.swonal.kiosk.model.AssistedRepTracker
 import com.swonal.kiosk.model.AutoCompleteSetTimer
 import com.swonal.kiosk.model.ArmAlignmentStatus
 import com.swonal.kiosk.model.ArmPositions
+import com.swonal.kiosk.model.ArmDemoSwap
+import com.swonal.kiosk.model.ArmsAsk
+import com.swonal.kiosk.model.armsInPlace
 import com.swonal.kiosk.model.ArmSetupDiagram
 import com.swonal.kiosk.model.ArmSetupDiagramState
 import com.swonal.kiosk.model.OffTonal
@@ -67,6 +75,7 @@ import com.swonal.kiosk.model.CoachSuggestedAction
 import com.swonal.kiosk.model.ColorMath
 import com.swonal.kiosk.model.ModeCombos
 import com.swonal.kiosk.model.PerSide
+import com.swonal.kiosk.model.SideCue
 import com.swonal.kiosk.model.RoutineProgress
 import com.swonal.kiosk.model.SideStatus
 import com.swonal.kiosk.model.SymmetryStatus
@@ -75,9 +84,13 @@ import com.swonal.kiosk.model.Units
 import com.swonal.kiosk.model.VbtMetrics
 import com.swonal.kiosk.model.CardMode
 import com.swonal.kiosk.model.WorkoutCard
+import com.swonal.kiosk.heartrate.HeartRateButtonContent
 import com.swonal.kiosk.model.WorkoutLayout
 import com.swonal.kiosk.model.WeightOffGate
 import com.swonal.kiosk.model.WorkoutLayoutGate
+import com.swonal.kiosk.model.RebuildConditions
+import com.swonal.kiosk.model.RebuildQuietTime
+import com.swonal.kiosk.model.WorkoutScreenStyle
 import com.swonal.kiosk.model.PrHit
 import com.swonal.kiosk.model.RepAdjustPolicy
 import com.swonal.kiosk.model.SidesLabel
@@ -129,7 +142,11 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.Locale
+import kotlin.math.ceil
 import kotlin.math.roundToInt
+
+/** How often the arm diagram's shared space is checked between telemetry frames. */
+private const val ARM_DEMO_CHECK_MS = 250L
 
 /** [MainActivity.renderArmAlignmentBadgeIfChanged] target key while there is no active exercise. */
 private const val NO_ARM_TARGET_KEY = "no-exercise"
@@ -137,6 +154,12 @@ private const val NO_ARM_TARGET_KEY = "no-exercise"
 class MainActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityKioskBinding
+    /** The layout [binding] was arranged from; a newly picked one waits for [rebuildForScreenLayout]. */
+    private var screenStyle = WorkoutScreenStyle.STANDARD
+    private var screenRebuildStarted = false
+    private val rebuildQuietTime = RebuildQuietTime()
+    private var touching = false
+    private var lastTouchMs = 0L
     private val programStrip by lazy { ProgramStrip(binding.programStrip, app.repository, { currentPalette },
         open = ::showProgram) }
     private lateinit var floatingTrainerCamera: FloatingTrainerCamera
@@ -174,6 +197,13 @@ class MainActivity : AppCompatActivity() {
     private var lastMediaEpoch = -1L
     private var lastAlbumArtUrl: String? = null
     private var exoPlayer: ExoPlayer? = null
+    /** Which of the two shows in a layout's arm diagram space ([BuiltScreen.armDemo]). */
+    private val armDemoSwap = ArmDemoSwap()
+    /** The demo for that space: null without one, or while the lifter has the demo hidden. */
+    private var armDemoUrl: String? = null
+    private var armDemoMediaKey: String = ""
+    /** A demo that didn't load: the diagram stays instead of an empty frame, until the next exercise or sync. */
+    private var armDemoFailedUrl: String? = null
     private var seekingVolume: Boolean = false
     private var seekingDeviceVolume: Boolean = false
     /** The speaker icon's last drawn state (null = not drawn yet), so a render only swaps the image on change. */
@@ -212,6 +242,9 @@ class MainActivity : AppCompatActivity() {
     private var lastArmExerciseId: String? = null
     private var lastArmStatus: ArmAlignmentStatus? = null
     private var lastArmDiagram: ArmSetupDiagramState? = null
+    /** What [lastArmDiagram] was built from. */
+    private var lastArmAlignment: ArmAlignmentState? = null
+    private var lastArmAlignmentExerciseId: String? = null
     private var lastArmDiagramArms: ArmPositions? = null
     private var lastAccessory: String = ""
     private var confirmedAccessoryExerciseId: String? = null
@@ -246,20 +279,31 @@ class MainActivity : AppCompatActivity() {
      * The lifter's workout-screen layout as shown. [layoutGate] only lets it change while the weight
      * is off, so cards never appear, shrink or vanish under a lifter mid-set.
      */
-    private val layoutGate = WorkoutLayoutGate()
+    private var layoutGate = WorkoutLayoutGate()
+    /** How the layout file arranged the screen ([WorkoutScreenArranger]). */
+    private var screen = BuiltScreen()
     private val shownLayout: WorkoutLayout get() = layoutGate.applied
     /** Whether the AI coach bar can show ([KioskUiState.coachConfigured]), held like [layoutGate]. */
     private val coachBarGate = WeightOffGate(false)
     private var layoutShowsSymmetry = true
+    private val armTrace = com.swonal.kiosk.model.ArmTrace()
     private var layoutShowsVelocity = true
     private var lastTimeText: String? = null
     private var audioPopup: AudioControlsPopup? = null
+    /** The panels of a screen a layout built; null when it has none. */
+    private var panelHost: PanelHost? = null
 
     // Auto-Complete Set countdown on the Complete & Log Set button
     private var completeSetIdleBg: Drawable? = null
     private var completeSetCountdownBg: LayerDrawable? = null
     private var lastAutoCompleteActive: Boolean = false
     private var lastAutoCompleteLabel: String = ""
+    /** The log button's label while no countdown runs, and what [renderSideCue] was last drawn for: both from one state. */
+    private var completeSetLabel = COMPLETE_SET_LABEL
+    private var shownSide: Int? = null
+    private var shownSideStatus: SideStatus? = null
+    /** Whether either telemetry source showed the weight on when [renderSideCue] last ran. */
+    private var sideCueEngaged = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -268,6 +312,9 @@ class MainActivity : AppCompatActivity() {
                 pending = restoreWorkoutSummaries(it, STATE_PENDING_SUMMARY),
                 shown = restoreWorkoutSummaries(it, STATE_SHOWN_SUMMARY).firstOrNull()
             )
+            confirmedAccessoryExerciseId = it.getString(STATE_CONFIRMED_EXERCISE)
+            confirmedAccessoryName = it.getString(STATE_CONFIRMED_ACCESSORY)
+            confirmedAccessoryUserId = it.getString(STATE_CONFIRMED_LIFTER)
         }
         // A summary closed: the next waiting one (if any) may show now.
         supportFragmentManager.registerFragmentLifecycleCallbacks(object : androidx.fragment.app.FragmentManager.FragmentLifecycleCallbacks() {
@@ -293,17 +340,29 @@ class MainActivity : AppCompatActivity() {
         app = application as SwonalApp
         screenSleepController = ScreenSleepController(this).also { it.attach() }
         binding = ActivityKioskBinding.inflate(layoutInflater)
-        WorkoutScreenArranger.arrange(binding) {
-            assets.open(WorkoutScreenArranger.STANDARD_ASSET).bufferedReader().use { it.readText() }
+        screenStyle = WorkoutScreenStyle.of(app.prefs.workoutScreenLayoutId)
+        screen = WorkoutScreenArranger.arrange(binding) {
+            assets.open(screenStyle.asset).bufferedReader().use { it.readText() }
         }
+        if (screen.broken) {
+            // activity_kiosk.xml as it is: the standard screen.
+            binding = ActivityKioskBinding.inflate(layoutInflater)
+            screen = BuiltScreen()
+        }
+        // Cards the layout has no place for are hidden from the start (Voice must not start without its bar).
+        layoutGate = WorkoutLayoutGate(screen.over(WorkoutLayout.DEFAULT))
         setContentView(binding.root)
         val cameraPanel = binding.trainerCameraPanel
         cameraPanel.trainerCameraLive.isSelected = true
         floatingTrainerCamera = FloatingTrainerCamera(
             binding.rootContainer, cameraPanel.root, cameraPanel.trainerCameraDragHandle, binding.loadDialView
         ) { app.repository.workoutScreenMayChange() }
+        savedInstanceState?.getFloatArray(STATE_CAMERA_POSITION)?.takeIf { it.size == 2 }?.let {
+            floatingTrainerCamera.draggedTo = it[0] to it[1]
+        }
         audioPopup = AudioControlsPopup(
-            dock = binding.musicDock,
+            // The row's own holder: the dock, or its box on a screen a layout built.
+            dock = binding.deviceVolumeRow.parent as ViewGroup,
             row = binding.deviceVolumeRow,
             keepClear = listOf(
                 binding.queuedWorkoutBanner,
@@ -314,6 +373,28 @@ class MainActivity : AppCompatActivity() {
                 binding.centerLoadStage
             )
         )
+        if (screen.panels.isNotEmpty()) {
+            panelHost = PanelHost(
+                root = binding.rootContainer,
+                panels = screen.panels,
+                keepClear = listOf(
+                    binding.queuedWorkoutBanner,
+                    binding.safetyCutoutBanner,
+                    binding.motorUnreachableBanner,
+                    binding.bootMotorNoticeBanner,
+                    binding.startPointBanner,
+                    binding.centerLoadStage,
+                    binding.loadDialView,
+                    // These take the whole screen, so an open panel closes.
+                    binding.mediaStageOverlay,
+                    binding.authLockScrim
+                ),
+                below = binding.authLockScrim,
+                beforeOpen = { audioPopup?.dismiss() },
+                onNoRoom = { Toast.makeText(this, "No room to open this while a banner is showing", Toast.LENGTH_SHORT).show() },
+                onEmpty = { Toast.makeText(this, "Nothing in here right now", Toast.LENGTH_SHORT).show() }
+            )
+        }
         // PR 13: touch-through celebration layer that keeps clear of the WEIGHT OFF dial; under the
         // auth-lock scrim so a locked kiosk shows nothing.
         prCelebration = PrCelebrationOverlay(this, listOf(binding.loadDialView, binding.restTimerOverlay))
@@ -324,6 +405,7 @@ class MainActivity : AppCompatActivity() {
         binding.leftCableBar.label = "LEFT"
         binding.rightCableBar.label = "RIGHT"
         applyTypographyAndClipping()
+        if (screen.hiddenCards.isNotEmpty()) applyWorkoutLayout(layoutGate.applied)
         wireClickListeners()
         installDeviceMuteTouchTarget()
 
@@ -338,6 +420,7 @@ class MainActivity : AppCompatActivity() {
             this,
             object : androidx.activity.OnBackPressedCallback(true) {
                 override fun handleOnBackPressed() {
+                    if (panelHost?.close() == true) return
                     val media = app.mediaStageController.stateFlow.value
                     if (media.isActive && media.isExpanded) {
                         app.mediaStageController.minimize()
@@ -417,8 +500,14 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    override fun onPause() {
+        app.bleHeartRateMonitor.onKioskPaused()
+        super.onPause()
+    }
+
     override fun onResume() {
         super.onResume()
+        app.bleHeartRateMonitor.onKioskResumed()
         applyImmersiveFullscreen()
         com.swonal.kiosk.util.ScreenBrightnessControl.applyToWindow(window, app.prefs.screenBrightnessPct)
         // Put the lifter's DEVICE volume (and mute, or Silent Mode's 0) back: something outside Swonal
@@ -491,9 +580,13 @@ class MainActivity : AppCompatActivity() {
      * on unchanged, to whatever is under it.
      */
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        touching = ev.actionMasked != MotionEvent.ACTION_UP && ev.actionMasked != MotionEvent.ACTION_CANCEL
+        lastTouchMs = SystemClock.elapsedRealtime()
         if (ev.actionMasked == MotionEvent.ACTION_DOWN && prCelebration?.visibility == View.VISIBLE) {
             runCatching { stepCelebrationAside() }
         }
+        // Closes an open panel; the touch goes on unchanged.
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN) panelHost?.onTouchDown(ev.rawX, ev.rawY)
         return super.dispatchTouchEvent(ev)
     }
 
@@ -525,7 +618,7 @@ class MainActivity : AppCompatActivity() {
         // Re-sync video player if Form Demo card was active before backgrounding
         val ui = app.repository.uiStateFlow.value
         val mediaUrl = resolveMediaUrl(ui.serverUrl, ui.activeExercise?.mediaUrl)
-        if (ui.showDemoPip && !mediaUrl.isNullOrBlank()) {
+        if (screen.showsDemo && ui.showDemoPip && !mediaUrl.isNullOrBlank()) {
             loadFormDemoMedia(mediaUrl, ui.syncEpoch)
         }
     }
@@ -535,6 +628,7 @@ class MainActivity : AppCompatActivity() {
         quickPrefsMenu?.dismiss()
         super.onStop()
         audioPopup?.dismiss()
+        panelHost?.close()
         app.repository.markUiHeartbeat(false)
         app.repository.trainerCamera.stop()
         // Physical safety: disengage live resistance if user switches away from kiosk
@@ -542,6 +636,13 @@ class MainActivity : AppCompatActivity() {
             app.repository.disableWeight()
         }
         releaseFormDemoVideo()
+        armDemoSwap.restartWait()
+        // The quiet wait starts over too: a layout must not change just as a lifter comes back.
+        rebuildQuietTime.reset()
+        screen.armDemo?.show(false)
+        if (screen.armDemo != null) clearArmDemoPicture()
+        // A finger down as the app left may never report lifting.
+        touching = false
         renderTrainerCamera(null)
     }
 
@@ -654,7 +755,8 @@ class MainActivity : AppCompatActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) applyImmersiveFullscreen()
+        // A dialog or a menu took over (a panel's own button may have opened it).
+        if (hasFocus) applyImmersiveFullscreen() else panelHost?.close()
     }
 
     private fun toggleInlineVoiceControl() {
@@ -817,6 +919,49 @@ class MainActivity : AppCompatActivity() {
         super.onSaveInstanceState(outState)
         saveWorkoutSummaries(outState, STATE_PENDING_SUMMARY, workoutSummaries.pending)
         saveWorkoutSummaries(outState, STATE_SHOWN_SUMMARY, listOfNotNull(workoutSummaries.shown))
+        outState.putString(STATE_CONFIRMED_EXERCISE, confirmedAccessoryExerciseId)
+        outState.putString(STATE_CONFIRMED_ACCESSORY, confirmedAccessoryName)
+        outState.putString(STATE_CONFIRMED_LIFTER, confirmedAccessoryUserId)
+        if (::floatingTrainerCamera.isInitialized) {
+            floatingTrainerCamera.draggedTo?.let { outState.putFloatArray(STATE_CAMERA_POSITION, floatArrayOf(it.first, it.second)) }
+        }
+    }
+
+    /**
+     * Shows a newly picked workout screen layout by recreating the activity, once nothing would be
+     * interrupted ([RebuildConditions]) and that has held for a moment ([RebuildQuietTime]). The workout, rest timer, partner and motor link live in the
+     * repository, so they carry on.
+     */
+    private fun rebuildForScreenLayout() {
+        if (screenRebuildStarted) return
+        if (app.prefs.workoutScreenLayoutId == screenStyle.id) {
+            rebuildQuietTime.reset()
+            return
+        }
+        val repo = app.repository
+        val ui = repo.uiStateFlow.value
+        val conditions = RebuildConditions(
+            weightConfirmedOff = repo.workoutScreenMayChange() && !repo.isWeightCurrentlyEngaged(),
+            setOpen = repo.setRepCountFlow.value > 0 || repo.setRepHeldFlow.value || repo.setRepReleaseLogPendingFlow.value ||
+                repo.isSetLogRunning || ui.intervalSeconds != null,
+            autoCompleteRunning = ui.autoCompleteCountdown != null,
+            screenCovered = !hasWindowFocus() || supportFragmentManager.isStateSaved ||
+                supportFragmentManager.fragments.any { it is androidx.fragment.app.DialogFragment } ||
+                audioPopup?.isShowing == true || panelHost?.isOpen == true ||
+                profileMenu?.isShowing == true ||
+                prCelebration?.visibility == View.VISIBLE || screenSleepController.isSleepingOrWarning ||
+                app.mediaStageController.stateFlow.value.let { it.isActive && it.isExpanded },
+            motorWorkRunning = stockHandoffInProgress || startupLockReleaseJob?.isActive == true ||
+                com.swonal.kiosk.net.AppUpdateManager.isUpdateInProgress.get() ||
+                com.swonal.kiosk.net.AppUpdateManager.daemonHandoffInProgress.get() ||
+                com.swonal.kiosk.net.AppUpdateManager.pendingFallbackInstall.get() ||
+                com.swonal.kiosk.util.DevicePower.actionInProgress.get(),
+            voiceListening = inlineVoiceActive
+        )
+        // The relaunch comes later, and until then the poll still sees the old layout.
+        screenRebuildStarted =
+            rebuildQuietTime.isOver(conditions.allowsRebuild, touching, lastTouchMs, SystemClock.elapsedRealtime())
+        if (screenRebuildStarted) recreate()
     }
 
     private fun saveWorkoutSummaries(out: Bundle, key: String, effects: List<KioskEffect.ShowWorkoutSummary>) {
@@ -1025,6 +1170,7 @@ class MainActivity : AppCompatActivity() {
         binding.tvTrackTitle.typeface = sansExtraBold
         binding.tvActiveSpeaker.typeface = sansBold
         binding.tvSymmetryHeader.typeface = sansBlack
+        binding.armGraphs.setTypeface(sansBold)
         binding.tvVelocityHeader.typeface = sansBlack
         listOf(
             binding.btnModeStandard,
@@ -1034,6 +1180,7 @@ class MainActivity : AppCompatActivity() {
             binding.btnModeBurnout,
             binding.btnModeSmartFlex
         ).forEach { it.typeface = sansExtraBold }
+        panelHost?.buttons?.forEach { it.typeface = sansExtraBold }
         binding.tvModeHeader.typeface = sansBold
         binding.tvAssistHeader.typeface = sansBold
     }
@@ -1211,6 +1358,10 @@ class MainActivity : AppCompatActivity() {
         binding.btnNextExercise.setOnClickListener { repo.stepRoutine(1) }
         binding.btnCloseFormDemo.setOnClickListener { repo.setShowDemoPip(false) }
         binding.btnRestoreFormDemo.setOnClickListener { repo.setShowDemoPip(true) }
+        screen.armDemo?.onTapDemo {
+            armDemoSwap.dismiss()
+            updateArmDemo()
+        }
 
         // Load Dial Interactions
         binding.loadDialView.onToggleWeight = { repo.toggleWeight() }
@@ -1284,15 +1435,17 @@ class MainActivity : AppCompatActivity() {
         binding.btnModifierPlus.setOnClickListener { repo.stepModifierPct(5) }
 
         // Heart Rate & Wearables
-        binding.btnHeartRatePill.setOnClickListener {
+        val openHeartRate = View.OnClickListener {
             if (repo.isWeightCurrentlyEngaged()) {
                 Toast.makeText(this, "Turn weight off before opening Heart Rate settings", Toast.LENGTH_SHORT).show()
-                return@setOnClickListener
+                return@OnClickListener
             }
             showDialogOnce(com.swonal.kiosk.ui.dialogs.HeartRateDialog.TAG) {
                 com.swonal.kiosk.ui.dialogs.HeartRateDialog.newInstance()
             }
         }
+        binding.btnHeartRatePill.setOnClickListener(openHeartRate)
+        binding.btnHeartRateTop.setOnClickListener(openHeartRate)
 
         // Voice Coach
         binding.btnOpenCoachModal.setOnClickListener {
@@ -1459,6 +1612,7 @@ class MainActivity : AppCompatActivity() {
         PressFeedback.attach(
             binding.btnPartnerMode,
             binding.btnAudioControls,
+            binding.btnHeartRateTop,
             binding.btnCompanionQr,
             binding.btnSwocial,
             binding.btnHistory,
@@ -1689,6 +1843,12 @@ class MainActivity : AppCompatActivity() {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch { programStrip.observe() }
+                launch {
+                    while (isActive) {
+                        rebuildForScreenLayout()
+                        delay(500L)
+                    }
+                }
                 // 0. Main-thread watchdog heartbeat (stops automatically if UI thread freezes or stops)
                 launch {
                     while (isActive) {
@@ -1711,7 +1871,7 @@ class MainActivity : AppCompatActivity() {
                         loggedExerciseIds = { BarHistoryQueries.loggedExerciseIds(repo.localDb, it) }
                     )
                     val card = barTotalNoticeCard ?: BarTotalNoticeCard(
-                        binding.rootContainer, binding.exerciseHeaderCard, binding.mediaStageOverlay
+                        binding.rootContainer, screen.exerciseAnchor ?: binding.exerciseHeaderCard, binding.mediaStageOverlay
                     ).also { barTotalNoticeCard = it }
                     repo.uiStateFlow
                         .map { ui -> BarNoticeKey(ui.activeUser?.id, ui.activeExercise?.id, ui.activeBarMove, ui.authRequired, ui.activeUnit) }
@@ -1746,12 +1906,25 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
 
+                // The arm diagram's space: its one-second wait, readings going stale and the screen going to sleep
+                // happen without a telemetry frame or a state change.
+                if (screen.armDemo != null) {
+                    launch {
+                        while (true) {
+                            updateArmDemo()
+                            delay(ARM_DEMO_CHECK_MS)
+                        }
+                    }
+                }
+
                 // 1. High-Frequency 30Hz Telemetry Hot Path (Canvas + strictly diffed discrete labels)
                 launch {
                     repo.telemetryFlow.collect { frame ->
                         renderTelemetryHotPath(frame, repo.uiStateFlow.value)
+                        updateArmGraphs(frame)
                         val engagedNow = frame.weightEnabled || repo.isWeightCurrentlyEngaged()
                         onWeightObserved(engagedNow)
+                        if (repo.isWeightCurrentlyEngaged() != sideCueEngaged) renderSideCue()
                         if (engagedNow) {
                             profileMenu?.dismiss()
         quickPrefsMenu?.dismiss()
@@ -1775,6 +1948,7 @@ class MainActivity : AppCompatActivity() {
                     repo.localDaemon.localTelemetry.collect { frame ->
                         val engagedNow = frame.weightEnabled || repo.isWeightCurrentlyEngaged()
                         onWeightObserved(engagedNow)
+                        if (repo.isWeightCurrentlyEngaged() != sideCueEngaged) renderSideCue()
                         if (engagedNow) {
                             profileMenu?.dismiss()
         quickPrefsMenu?.dismiss()
@@ -1802,7 +1976,10 @@ class MainActivity : AppCompatActivity() {
 
                 // 1b. −1 / +1 follow the held set count (kept after weight off, when the V1 board zeroes
                 // its counter). A StateFlow, so this only runs when the count changes.
-                launch { repo.setRepCountFlow.collect { renderRepAdjust() } }
+                launch { repo.setRepCountFlow.collect {
+                    renderRepAdjust()
+                    renderSideCue()
+                } }
 
                 // 1b*. COMPLETED REPS: the count's full reps, and beside them the reps an assist made lighter
                 // ("+3 Burnout"). The repository publishes the correction first, so the label never names
@@ -1858,7 +2035,8 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
                 launch {
-                    repo.uiStateFlow.map { it.activeUser?.id }.distinctUntilChanged().collect {
+                    // The number of lifters too: the top-bar button is shorter with more than one
+                    repo.uiStateFlow.map { it.activeUser?.id to it.users.size }.distinctUntilChanged().collect {
                         renderHeartRatePill(visibleHeartRate(repo.liveHeartRateFlow.value), app.bleHeartRateMonitor.status.value)
                     }
                 }
@@ -2249,12 +2427,14 @@ class MainActivity : AppCompatActivity() {
         // Kiosk-wide VBT & Symmetry switch, then the lifter's layout (both halves hidden = no strip)
         val showTelemetry = ui.telemetryDisplayMode == TelemetryDisplayMode.ALWAYS &&
             (layoutShowsSymmetry || layoutShowsVelocity)
-        // The rest timer takes the strip's place, except once the weight is on again (the timer still counts)
-        val showRest = ui.restSecondsRemaining > 0 && !(frame.weightEnabled && showTelemetry)
+        // The rest timer takes its spot, except once the weight is on again (the timer still counts). On today's
+        // screen that spot is the strip's, which it only gives back to a strip that shows.
+        val showRest = screen.restRule.showsTimer(ui.restSecondsRemaining > 0, frame.weightEnabled, showTelemetry)
         val restVis = if (showRest) View.VISIBLE else View.GONE
         if (binding.restTimerOverlay.visibility != restVis) binding.restTimerOverlay.visibility = restVis
         // INVISIBLE keeps the strip's height, so the dial below stays put
-        val targetVis = if (!showTelemetry) View.GONE else if (showRest) View.INVISIBLE else View.VISIBLE
+        val stripMakesWay = screen.restRule.stripMakesWay(showRest)
+        val targetVis = if (!showTelemetry) View.GONE else if (stripMakesWay) View.INVISIBLE else View.VISIBLE
         if (binding.telemetryStrip.visibility != targetVis) {
             binding.telemetryStrip.visibility = targetVis
             if (targetVis == View.VISIBLE) {
@@ -2263,6 +2443,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         renderArmAlignmentBadgeIfChanged(frame, ui)
+        updateArmDemo()
         renderAccessoryButtonsIfChanged(frame.accessory)
         renderDynamicModeButtonsIfChanged(
             frame.profileMode,
@@ -2307,14 +2488,14 @@ class MainActivity : AppCompatActivity() {
             binding.btnCompleteSet.background = if (active) completeSetCountdownBg else completeSetIdleBg
             binding.btnCancelAutoComplete.visibility = if (active) View.VISIBLE else View.GONE
             if (!active) {
-                binding.btnCompleteSet.text = COMPLETE_SET_LABEL
+                binding.btnCompleteSet.text = completeSetLabel
                 lastAutoCompleteLabel = ""
             }
         }
         if (cd == null) return
         val now = AutoCompleteSetTimer.nowMs()
         completeSetCountdownBg?.setLevel((cd.elapsedFraction(now) * 10000f).roundToInt())
-        val label = "Logging set in ${cd.secondsRemaining(now)}s"
+        val label = SideCue.countdownLabel(ui.currentStep?.side ?: ui.freeLiftSideShown, cd.secondsRemaining(now))
         if (label != lastAutoCompleteLabel) {
             lastAutoCompleteLabel = label
             binding.btnCompleteSet.text = label
@@ -2399,7 +2580,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        val velStr = Units.formatVelocityValue(vbt.currentVelocityCmSec, unit)
+        val velStr = Units.formatVelocityValue(vbt.currentSpeedInS, unit)
         if (velStr != lastVelCurrentStr) {
             lastVelCurrentStr = velStr
             binding.tvVelocityCurrent.text = velStr
@@ -2409,7 +2590,7 @@ class MainActivity : AppCompatActivity() {
             lastVelUnitStr = velUnit
             binding.tvVelocityUnit.text = velUnit
         }
-        val peakStr = "Peak ${Units.formatVelocity(vbt.peakSetVelocityCmSec, unit)}"
+        val peakStr = "Peak ${Units.formatVelocity(vbt.peakSetSpeedInS, unit)}"
         if (peakStr != lastVelPeakStr) {
             lastVelPeakStr = peakStr
             binding.tvVelocityPeak.text = peakStr
@@ -2451,6 +2632,7 @@ class MainActivity : AppCompatActivity() {
             // The lock also stops the sound of a pop-up it hides (once: this runs on every state change).
             if (prCelebration?.visibility == View.VISIBLE) stepCelebrationAside()
             audioPopup?.dismiss()
+            panelHost?.close()
             hideWorkoutSummaryForLock()
         } else {
             maybeShowPendingWorkoutSummary()
@@ -2535,9 +2717,12 @@ class MainActivity : AppCompatActivity() {
         binding.tvMuscleGroup.text = ex?.muscleGroup ?: ""
         val sides = SidesLabel.sidesOf(ex)
         val sidesTag = SidesLabel.tag(sides)
-        binding.tvSidesTag.text = sideStatus?.tag ?: sidesTag ?: ""
+        // A library program's left or right row names its side in the same tag.
+        val rowSideTag = SidesLabel.programTag(step?.programSide)
+        val headerTag = sideStatus?.tag ?: rowSideTag ?: sidesTag
+        binding.tvSidesTag.text = headerTag ?: ""
         binding.tvSidesTag.contentDescription = sideStatus?.description
-        binding.tvSidesTag.visibility = if (sideStatus != null || sidesTag != null) View.VISIBLE else View.GONE
+        binding.tvSidesTag.visibility = if (headerTag != null) View.VISIBLE else View.GONE
         binding.tvExerciseTitle.text = ex?.name ?: if (exerciseMissing) MISSING_EXERCISE_TITLE else "Select Movement"
         val awaitingSwitch = !exerciseMissing && sideStatus?.awaitingSwitch == true
         // The instruction takes as many lines as the set line it replaces, so nothing below moves or resizes.
@@ -2546,7 +2731,7 @@ class MainActivity : AppCompatActivity() {
         } else if (!shownAwaitingSwitch) {
             binding.tvExerciseSubtitle.minLines = binding.tvExerciseSubtitle.lineCount.coerceIn(1, 2)
         }
-        val perSide = sideStatus != null
+        val perSide = sideStatus != null || rowSideTag != null
         if (perSide != shownPerSide || awaitingSwitch != shownAwaitingSwitch) {
             shownPerSide = perSide
             shownAwaitingSwitch = awaitingSwitch
@@ -2568,7 +2753,7 @@ class MainActivity : AppCompatActivity() {
         binding.btnNextExercise.contentDescription = if (inRoutine) "Next step" else "Next exercise"
 
         val mediaUrl = resolveMediaUrl(ui.serverUrl, ex?.mediaUrl)
-        if (ui.showDemoPip && !mediaUrl.isNullOrBlank() && ex != null) {
+        if (screen.showsDemo && ui.showDemoPip && !mediaUrl.isNullOrBlank() && ex != null) {
             binding.formDemoCard.visibility = View.VISIBLE
             binding.tvCenteredStepStatus.visibility = View.GONE
             binding.btnRestoreFormDemo.visibility = View.GONE
@@ -2576,7 +2761,8 @@ class MainActivity : AppCompatActivity() {
             loadFormDemoMedia(mediaUrl, ui.syncEpoch)
         } else {
             binding.formDemoCard.visibility = View.GONE
-            releaseFormDemoVideo()
+            // A shared space looks after the player itself (updateArmDemo).
+            if (screen.armDemo == null) releaseFormDemoVideo()
             if (ui.activeTemplateName != null && ui.routineSteps.isNotEmpty()) {
                 binding.tvCenteredStepStatus.visibility = View.VISIBLE
                 binding.tvCenteredStepStatus.text = "${ui.currentStep?.note ?: ui.currentStep?.sourceSet ?: ui.activeTemplateName} • Step ${ui.currentStepIdx + 1} / ${ui.routineSteps.size}"
@@ -2585,6 +2771,14 @@ class MainActivity : AppCompatActivity() {
             }
             binding.btnRestoreFormDemo.visibility =
                 if (!mediaUrl.isNullOrBlank() && !ui.showDemoPip) View.VISIBLE else View.GONE
+        }
+
+        if (screen.armDemo != null) {
+            val mediaKey = "${ex?.id}|${ui.syncEpoch}"
+            if (mediaKey != armDemoMediaKey) armDemoFailedUrl = null
+            armDemoMediaKey = mediaKey
+            armDemoUrl = mediaUrl?.takeIf { ui.showDemoPip && it.isNotBlank() }
+            updateArmDemo()
         }
 
         // 9. Weight Stepper Labels (LB vs KG)
@@ -2654,6 +2848,10 @@ class MainActivity : AppCompatActivity() {
         }
         binding.btnFinishWorkout.visibility =
             if (ui.sessionState.activeSessionId != null) View.VISIBLE else View.GONE
+        // First the label, which the end of a countdown puts back
+        shownSide = ui.currentStep?.side ?: ui.freeLiftSideShown
+        shownSideStatus = sideStatus
+        renderSideCue()
         renderAutoCompleteCountdown(ui)
 
         val nextStep = ui.nextStep
@@ -2665,9 +2863,10 @@ class MainActivity : AppCompatActivity() {
             val nextSides = SidesLabel.sidesOf(nextEx)
             // The sides word, or a per-side step's side, goes in the heading: the one-line meta is cut off at the end. Compact shows
             // the title line only (no heading), so the word goes at the start of that line instead.
-            binding.tvUpNextLabel.text = SidesLabel.upNextLabel(nextSides, nextStep.side)
+            binding.tvUpNextLabel.text = SidesLabel.upNextLabel(nextSides, nextStep.side, nextStep.programSide)
             binding.tvUpNextTitle.text =
-                if (upNextMode == CardMode.COMPACT) SidesLabel.compactUpNextTitle(nextEx.name, nextSides, nextStep.side) else nextEx.name
+                if (upNextMode == CardMode.COMPACT) SidesLabel.compactUpNextTitle(nextEx.name, nextSides, nextStep.side, nextStep.programSide)
+                else nextEx.name
             binding.tvUpNextMeta.visibility = if (upNextMode == CardMode.SHOWN) View.VISIBLE else View.GONE
             binding.tvUpNextMeta.text =
                 "${nextEx.accessory} • ${ArmPositionSets.targetCoords(nextEx)} • ${nextStep.targetLabel()}"
@@ -2726,9 +2925,20 @@ class MainActivity : AppCompatActivity() {
      */
     private fun syncWorkoutLayout(ui: KioskUiState, mayChange: Boolean): Boolean {
         val coachChanged = coachBarGate.offer(ui.coachConfigured, weightEngaged = !mayChange)
-        if (!layoutGate.offer(ui.workoutLayout, weightEngaged = !mayChange)) return coachChanged
+        if (!layoutGate.offer(screen.over(ui.workoutLayout), weightEngaged = !mayChange)) return coachChanged
         applyWorkoutLayout(layoutGate.applied)
         return true
+    }
+
+    /** The arm graphs' next frame. Only in a layout that has them: any other screen does no work for them. */
+    private fun updateArmGraphs(frame: TelemetryFrame) {
+        if (binding.armGraphs.visibility != View.VISIBLE) return
+        val repo = app.repository
+        val moved = armTrace.onFrame(
+            frame, frame.weightEnabled && !frame.snapshot && !frame.linkLost, repo.setRepCountFlow.value,
+            repo.uiStateFlow.value.activeExercise, SystemClock.elapsedRealtime(), corrected = repo.setRepAdjustmentFlow.value != 0
+        )
+        if (moved) binding.armGraphs.show(armTrace)
     }
 
     /**
@@ -2736,6 +2946,8 @@ class MainActivity : AppCompatActivity() {
      * coach bar change) once live telemetry confirms the weight off ([com.swonal.kiosk.net.SwonalRepository.workoutScreenMayChange]).
      */
     private fun onWeightObserved(engagedNow: Boolean) {
+        // A built screen's rows don't come back under a lifter.
+        if (screen.plan != null) binding.mainColumn.holdFolds = engagedNow || !app.repository.workoutScreenMayChange()
         // A theme pack font / corner style held back while the weight was on (gated on its own signal).
         if (!engagedNow) applyHeldThemeStyle()
         if (!engagedNow && programStrip.pending) programStrip.applyDeferred()
@@ -2763,6 +2975,18 @@ class MainActivity : AppCompatActivity() {
             if (layout.modeOf(WorkoutCard.UP_NEXT) == CardMode.SHOWN) View.VISIBLE else View.GONE
         binding.prBadgePill.visibility = if (layout.isHidden(WorkoutCard.PR_LINE)) View.GONE else View.VISIBLE
         if (!layout.offersVoiceToggle && inlineVoiceActive) stopInlineVoiceControl()
+        val heartRate = layout.modeOf(WorkoutCard.HEART_RATE)
+        binding.btnHeartRatePill.visibility = if (heartRate == CardMode.SHOWN) View.VISIBLE else View.GONE
+        binding.btnHeartRateTop.visibility = if (heartRate == CardMode.BUTTON) View.VISIBLE else View.GONE
+        // The coach bar's gap is only there while the row is beside it.
+        binding.inlineCoachRow.layoutParams = (binding.inlineCoachRow.layoutParams as ViewGroup.MarginLayoutParams).apply {
+            marginStart = if (heartRate == CardMode.SHOWN) (8 * resources.displayMetrics.density).toInt() else 0
+        }
+        // The extra button takes its room from the two widest neighbours, so the lifter chips aren't clipped.
+        val heartButton = heartRate == CardMode.BUTTON
+        binding.tvCompanionQr.visibility = if (heartButton) View.GONE else View.VISIBLE
+        val calendarPadding = ((if (heartButton) 4 else 12) * resources.displayMetrics.density).toInt()
+        binding.btnCalendar.setPadding(calendarPadding, 0, calendarPadding, 0)
         renderLastTime()
     }
 
@@ -2801,6 +3025,8 @@ class MainActivity : AppCompatActivity() {
         binding.btnAudioControls.visibility = if (showAudioButton) View.VISIBLE else View.GONE
         if (!showAudioButton) audioPopup?.dismiss()
         val showRow = audioMode == CardMode.SHOWN
+        // As a button in the top bar the volume row opens there, not in a panel.
+        panelHost?.hide(WorkoutCard.values().filter { if (it == WorkoutCard.AUDIO) !showRow else shownLayout.isHidden(it) }.toSet())
         val nativeMedia = app.mediaStageController.stateFlow.value
         val hasNativeMedia = nativeMedia.isActive || !nativeMedia.error.isNullOrBlank()
         val hasError = (ui.musicConfigured && !ui.musicError.isNullOrBlank()) || !nativeMedia.error.isNullOrBlank()
@@ -2960,6 +3186,8 @@ class MainActivity : AppCompatActivity() {
 
         val diagram = ArmSetupDiagram.build(frame, ex, lastArmDiagram)
         lastArmDiagram = diagram
+        lastArmAlignment = alignment
+        lastArmAlignmentExerciseId = ex?.id
         lastArmDiagramArms = arms
         binding.armSetupDiagram.update(diagram)
 
@@ -2981,6 +3209,51 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * Shows the arm diagram or the demo in the space they share ([ArmDemoSwap]) and runs the video only while it
+     * shows. It only changes what is drawn: nothing here reaches the motor. Cheap enough for every telemetry frame.
+     */
+    private fun updateArmDemo() {
+        val cell = screen.armDemo ?: return
+        if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return
+        val repo = app.repository
+        val ui = repo.uiStateFlow.value
+        val frame = repo.telemetryFlow.value
+        val ex = ui.activeExercise
+        val live = !frame.snapshot && !frame.linkLost && repo.armReadingsLive()
+        val arms = when {
+            ex == null -> ArmsAsk.NOT_RIGHT
+            OffTonal.isOffTonal(ex) -> ArmsAsk.NOTHING
+            // Both can still be the last exercise's: the screen takes a new one in over more than one call.
+            live && lastArmAlignmentExerciseId == ex.id && armsInPlace(lastArmAlignment, ex.sides) -> ArmsAsk.RIGHT
+            else -> ArmsAsk.NOT_RIGHT
+        }
+        val url = armDemoUrl?.takeIf { it != armDemoFailedUrl && armDemoMediaKey.startsWith("${ex?.id}|") }
+        val available = url != null && ui.showDemoPip && !screenSleepController.isBlanked && cell.onScreen
+        val showDemo = armDemoSwap.showsDemo(
+            ui.activeUser?.id, ex?.id, arms, available, live && frame.weightEnabled, SystemClock.elapsedRealtime()
+        )
+        cell.show(showDemo)
+        if (showDemo && url != null) {
+            loadFormDemoMedia(url, ui.syncEpoch)
+        } else if (lastMediaUrl != null) {
+            releaseFormDemoVideo()
+            clearArmDemoPicture()
+        }
+    }
+
+    /** Not the last move's picture while the next one loads: also not one still on its way. */
+    private fun clearArmDemoPicture() {
+        binding.ivFormDemo.dispose()
+        binding.ivFormDemo.setImageDrawable(null)
+    }
+
+    private fun armDemoFailed(url: String) {
+        if (screen.armDemo == null || isDestroyed) return
+        armDemoFailedUrl = url
+        binding.root.post { updateArmDemo() }
+    }
+
     private fun renderAccessoryButtonsIfChanged(activeAccessory: String) {
         val ui = app.repository.uiStateFlow.value
         val exId = ui.activeExercise?.id.orEmpty()
@@ -2996,6 +3269,7 @@ class MainActivity : AppCompatActivity() {
         val cacheKey = "$exId|$targetAcc|$norm|$isConfirmed"
         if (cacheKey == lastAccessory) return
         lastAccessory = cacheKey
+        panelHost?.showAccessory(norm)
 
         val p = currentPalette
         val d = resources.displayMetrics.density
@@ -3052,6 +3326,7 @@ class MainActivity : AppCompatActivity() {
         val key = "$norm|$effPct|$targetWeightLb|$unit|$experimentalEnabled|$barTotal"
         if (key == lastModeKey) return
         lastModeKey = key
+        panelHost?.showMode(norm)
 
         val p = currentPalette
         val d = resources.displayMetrics.density
@@ -3236,6 +3511,31 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
+     * On a one-side move, the side on the log button and the load dial ([SideCue]); nothing else moves. The
+     * button keeps the usual label's width, so the deck doesn't shift when the side changes.
+     */
+    private fun renderSideCue() {
+        val status = shownSideStatus
+        val side = shownSide
+        val awaitingSwitch = status?.awaitingSwitch == true
+        // The dial goes by the frame it shows; the local daemon may already read the weight on
+        sideCueEngaged = app.repository.isWeightCurrentlyEngaged()
+        binding.loadDialView.setSideNote(
+            SideCue.dialNote(side, awaitingSwitch, status?.currentDone == true, app.repository.setRepCountFlow.value)
+                .takeUnless { sideCueEngaged }
+        )
+        val button = binding.btnCompleteSet
+        val label = SideCue.logLabel(side, awaitingSwitch)
+        if (label != null) {
+            val usualWidth = ceil(button.paint.measureText(COMPLETE_SET_LABEL)).toInt() +
+                button.paddingLeft + button.paddingRight
+            if (button.minWidth < usualWidth) button.minWidth = usualWidth
+        }
+        completeSetLabel = label ?: COMPLETE_SET_LABEL
+        if (!lastAutoCompleteActive && button.text.toString() != completeSetLabel) button.text = completeSetLabel
+    }
+
+    /**
      * The routine progress card: block, round and moves while a routine runs, as the lifter's layout shows it.
      * Returns the current step's side on a per-side step, for the header, whether the card shows or not.
      */
@@ -3295,6 +3595,7 @@ class MainActivity : AppCompatActivity() {
         binding.leftCableBar.applyPalette(p)
         binding.rightCableBar.applyPalette(p)
         binding.symmetrySliderView.applyPalette(p)
+        binding.armGraphs.applyPalette(p)
         binding.armSetupDiagram.applyPalette(p)
         binding.velocityGaugeView.applyPalette(p)
         binding.routineProgressStrip.applyPalette(p)
@@ -3344,6 +3645,11 @@ class MainActivity : AppCompatActivity() {
         binding.setupCard.background = p.surfaceCardDrawable(d, 18f)
         binding.setControlDeck.background = p.surfaceCardDrawable(d, 18f)
         binding.musicDock.background = p.secondaryBarDrawable(d, 18f)
+        screen.cards.forEach {
+            it.background = p.surfaceCardDrawable(d, 18f)
+            ViewCompat.setElevation(it, 0f)
+        }
+        panelHost?.applyPalette(p)
         binding.telemetryStrip.background = p.recessedStripDrawable(d, 18f)
         binding.restTimerOverlay.background = p.surfaceCardDrawable(d, 18f, p.accentPrimary, 2f)
 
@@ -3674,6 +3980,12 @@ class MainActivity : AppCompatActivity() {
                 binding.pvFormDemo.player = it
                 it.repeatMode = Player.REPEAT_MODE_ONE
                 it.volume = 0f
+                it.addListener(object : Player.Listener {
+                    override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                        // The video that failed, which by now may not be the last one asked for.
+                        (it.currentMediaItem?.localConfiguration?.uri?.toString() ?: lastMediaUrl)?.let(::armDemoFailed)
+                    }
+                })
             }
             val item = MediaItem.fromUri(fullUrl)
             val calls = app.repository.cloudSyncManager.catalogClipCalls(fullUrl)
@@ -3694,6 +4006,7 @@ class MainActivity : AppCompatActivity() {
             binding.ivFormDemo.visibility = View.VISIBLE
             binding.ivFormDemo.load(fullUrl) {
                 crossfade(true)
+                listener(onError = { _, _ -> armDemoFailed(fullUrl) })
             }
         }
     }
@@ -4185,34 +4498,76 @@ class MainActivity : AppCompatActivity() {
         } else {
             accentHex = null
             text = when (ble.connection) {
-                com.swonal.kiosk.heartrate.HeartRateConnection.SCANNING -> "♥ Scanning for wearable…"
-                com.swonal.kiosk.heartrate.HeartRateConnection.CONNECTING -> "♥ Connecting to ${ble.sensorName ?: "wearable"}…"
-                com.swonal.kiosk.heartrate.HeartRateConnection.BONDING -> "♥ Confirm pairing on ${ble.sensorName ?: "watch"}…"
+                com.swonal.kiosk.heartrate.HeartRateConnection.SCANNING ->
+                    if (ble.attempt > 0 && ble.sensorName != null) "♥ Looking for ${ble.sensorName}…" else "♥ Scanning for wearable…"
+                com.swonal.kiosk.heartrate.HeartRateConnection.CONNECTING ->
+                    "♥ Connecting to ${ble.sensorName ?: "wearable"}…" +
+                        if (ble.attempt > 1) " (${ble.attempt}/${ble.maxAttempts})" else ""
+                com.swonal.kiosk.heartrate.HeartRateConnection.BONDING -> "♥ Pair on the Tonal and on ${ble.sensorName ?: "the watch"}…"
                 com.swonal.kiosk.heartrate.HeartRateConnection.STREAMING -> "♥ ${ble.sensorName ?: "Wearable"} · Waiting for BPM"
-                com.swonal.kiosk.heartrate.HeartRateConnection.IDLE -> "♥ Heart Rate · Connect Wearable"
+                com.swonal.kiosk.heartrate.HeartRateConnection.IDLE ->
+                    ble.stripNote?.let { "♥ $it" } ?: "♥ Heart Rate · Connect Wearable"
             }
         }
         if (binding.btnHeartRatePill.text?.toString() != text) {
             binding.btnHeartRatePill.text = text
+        }
+        val compact = app.repository.uiStateFlow.value.users.size > 1
+        renderHeartRateButton(HeartRateButtonContent.of(live, ble, compact), accentHex, p)
+        val width = ((if (compact) HEART_BUTTON_COMPACT_DP else HEART_BUTTON_DP) * d).toInt()
+        if (binding.btnHeartRateTop.layoutParams.width != width) {
+            binding.btnHeartRateTop.layoutParams = binding.btnHeartRateTop.layoutParams.apply { this.width = width }
         }
         // The corners too: a held style can change them with the colors unchanged.
         val tagKey = "${accentHex ?: "idle"}_${p.bgElevated}_${p.textPrimary}_${p.corners}"
         if (binding.btnHeartRatePill.tag != tagKey) {
             binding.btnHeartRatePill.tag = tagKey
             if (accentHex != null) {
-                val zoneColor = android.graphics.Color.parseColor(accentHex)
-                val bg = android.graphics.drawable.GradientDrawable().apply {
-                    cornerRadius = p.cornerRadiusPx(12f, d)
-                    setColor(androidx.core.graphics.ColorUtils.setAlphaComponent(zoneColor, 36))
-                    setStroke((1.5f * d).toInt().coerceAtLeast(1), zoneColor)
-                }
-                binding.btnHeartRatePill.background = bg
+                binding.btnHeartRatePill.background = heartRateZoneDrawable(accentHex, p)
                 binding.btnHeartRatePill.setTextColor(p.textPrimary)
             } else {
                 binding.btnHeartRatePill.background = p.elevatedPillDrawable(d, 12f, interactive = true)
                 binding.btnHeartRatePill.setTextColor(p.textMuted)
             }
         }
+    }
+
+    private fun heartRateZoneDrawable(accentHex: String, p: SwonalPalette): GradientDrawable {
+        val d = resources.displayMetrics.density
+        val zoneColor = android.graphics.Color.parseColor(accentHex)
+        return GradientDrawable().apply {
+            cornerRadius = p.cornerRadiusPx(12f, d)
+            setColor(androidx.core.graphics.ColorUtils.setAlphaComponent(zoneColor, 36))
+            setStroke((1.5f * d).toInt().coerceAtLeast(1), zoneColor)
+        }
+    }
+
+    private fun renderHeartRateButton(content: HeartRateButtonContent, accentHex: String?, p: SwonalPalette) {
+        val button = binding.btnHeartRateTop
+        val d = resources.displayMetrics.density
+        if (button.text?.toString() != content.text) {
+            // All but the BPM is smaller, so the number reads from a few steps away.
+            button.text = SpannableString(content.text).apply {
+                setSpan(RelativeSizeSpan(HEART_BUTTON_SMALL), content.smallFrom, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+        }
+        if (button.contentDescription?.toString() != content.description) button.contentDescription = content.description
+        val tagKey = "${accentHex}_${content.alert}_${p.bgElevated}_${p.textPrimary}_${p.warningText}_${p.corners}"
+        if (button.tag == tagKey) return
+        button.tag = tagKey
+        val bg = when {
+            accentHex != null -> heartRateZoneDrawable(accentHex, p)
+            content.alert -> p.warningPillDrawable(d, 12f, interactive = true)
+            else -> p.elevatedPillDrawable(d, 12f, interactive = true)
+        }
+        button.background = bg
+        button.setTextColor(
+            when {
+                accentHex != null -> p.textPrimary
+                content.alert -> p.warningText
+                else -> p.textMuted
+            }
+        )
     }
 
     fun openSpotifyPairDialog(userId: String? = null) {
@@ -4226,6 +4581,7 @@ class MainActivity : AppCompatActivity() {
     private fun showDialogOnce(tag: String, factory: () -> androidx.fragment.app.DialogFragment) {
         if (supportFragmentManager.isStateSaved) return
         if (supportFragmentManager.findFragmentByTag(tag) != null) return
+        panelHost?.close()
         factory().show(supportFragmentManager, tag)
     }
 
@@ -4235,9 +4591,16 @@ class MainActivity : AppCompatActivity() {
         const val MIN_TOUCH_TARGET_DP = 48f
         const val STATE_PENDING_SUMMARY = "pr13.pendingSummary"
         const val STATE_SHOWN_SUMMARY = "pr13.shownSummary"
+        const val STATE_CONFIRMED_EXERCISE = "confirmedAttachment.exercise"
+        const val STATE_CONFIRMED_ACCESSORY = "confirmedAttachment.accessory"
+        const val STATE_CONFIRMED_LIFTER = "confirmedAttachment.lifter"
+        const val STATE_CAMERA_POSITION = "trainerCamera.position"
         const val COMPLETE_SET_LABEL = "Complete & Log Set"
         /** How often the Auto-Complete countdown label/drain is redrawn while it shows. */
         const val AUTO_COMPLETE_REFRESH_MS = 100L
+        const val HEART_BUTTON_SMALL = 0.73f
+        const val HEART_BUTTON_DP = 148
+        const val HEART_BUTTON_COMPACT_DP = 94
     }
 }
 
