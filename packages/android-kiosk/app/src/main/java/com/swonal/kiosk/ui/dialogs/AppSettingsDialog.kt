@@ -20,6 +20,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.flow.combine
 import com.swonal.kiosk.BuildConfig
 import com.swonal.kiosk.history.HistoryCalendar
+import com.swonal.kiosk.layout.LayoutChoices
 import com.swonal.kiosk.model.AccessoryCatalog
 import com.swonal.kiosk.model.ArmPositionSets
 import com.swonal.kiosk.model.AutoCompleteSetTimer
@@ -98,6 +99,8 @@ open class AppSettingsDialog : BaseSwonalDialog() {
     // The Workout Screen card's Coach row (Tab 0): follows a coach saved while Settings is open
     private var liveCoachRow: CoachRowSync? = null
     private var liveLayoutRows: WorkoutScreenRowsSync? = null
+    /** Brings the Layout row up to date: this Tonal's own layouts are read, or changed from a computer, while it is open. */
+    private var syncOwnLayoutRow: (() -> Unit)? = null
 
     private var localTlsStatus: TextView? = null
 
@@ -347,6 +350,7 @@ open class AppSettingsDialog : BaseSwonalDialog() {
                         syncWeekStartRow(st)
                         liveCoachRow?.sync(st.coachConfigured)
                         liveLayoutRows?.sync(st.workoutLayoutByUser)
+                        syncOwnLayoutRow?.invoke()
                     }
                 }
             }
@@ -462,6 +466,7 @@ open class AppSettingsDialog : BaseSwonalDialog() {
         silentModeCardUserId = null
         liveCoachRow = null
         liveLayoutRows = null
+        syncOwnLayoutRow = null
         bodyContainer.removeAllViews()
         when (activeTab) {
             0 -> renderProfilesTab()
@@ -899,13 +904,35 @@ open class AppSettingsDialog : BaseSwonalDialog() {
         val layoutNames = com.swonal.kiosk.model.WorkoutScreenStyle.ALL.associate { style ->
             style.id to style.name { path -> requireContext().assets.open(path).bufferedReader().use { it.readText() } }
         }
-        val (styleRow, styleValTv) = makeLargeToggleRow("Layout", layoutNames.getValue(app.prefs.workoutScreenLayoutId))
+        // After the built-in ones come this Tonal's own (LayoutChoices), added through /api/layouts.
+        fun pickedLayout(): String = app.prefs.ownLayout.pickedId ?: app.prefs.workoutScreenLayoutId
+        fun layoutName(id: String): String =
+            layoutNames[id] ?: repo.uiStateFlow.value.layoutLibrary.firstOrNull { it.id == id }?.name
+                ?: app.prefs.ownLayout.pickedName ?: id
+        fun layoutNote(): String? = LayoutChoices.note(
+            app.prefs.ownLayout.pickedId, app.prefs.ownLayout.off,
+            repo.uiStateFlow.value.run { layoutLibrary.takeIf { layoutLibraryRead } }, app.prefs.ownLayout.pickedName
+        )
+        val (styleRow, styleValTv) = makeLargeToggleRow("Layout", layoutName(pickedLayout()))
+        val ownLayoutNote = makeRowNote(layoutNote().orEmpty())
+        fun showLayoutNote() {
+            val note = layoutNote()
+            if (ownLayoutNote.text.toString() != note.orEmpty()) ownLayoutNote.text = note.orEmpty()
+            ownLayoutNote.visibility = if (note == null) View.GONE else View.VISIBLE
+        }
+        syncOwnLayoutRow = {
+            val name = layoutName(pickedLayout())
+            if (styleValTv.text.toString() != name) styleValTv.text = name
+            showLayoutNote()
+        }
         styleRow.setOnClickListener {
-            val next = com.swonal.kiosk.model.WorkoutScreenStyle.after(app.prefs.workoutScreenLayoutId)
-            app.prefs.workoutScreenLayoutId = next.id
-            styleValTv.text = layoutNames.getValue(next.id)
+            repo.pickLayout(LayoutChoices.after(pickedLayout(), repo.uiStateFlow.value.layoutLibrary))
+            styleValTv.text = layoutName(pickedLayout())
+            showLayoutNote()
         }
         screenCard.addView(styleRow)
+        showLayoutNote()
+        screenCard.addView(ownLayoutNote)
         screenCard.addView(makeRowNote(
             "For everyone on this Tonal. Flow puts the routine progress on top and the modes in one row, and shows the form demo video where the arm setup was, once the arms read right. " +
                 "It changes a few seconds after Settings is closed, once the weight is off, no set is in progress and nobody touches the screen, or else when the app next starts."

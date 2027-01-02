@@ -95,6 +95,10 @@ import com.swonal.kiosk.model.WorkoutLayoutGate
 import com.swonal.kiosk.model.RebuildConditions
 import com.swonal.kiosk.model.RebuildQuietTime
 import com.swonal.kiosk.model.WorkoutScreenStyle
+import com.swonal.kiosk.layout.OwnLayout
+import com.swonal.kiosk.layout.OwnLayoutCrashGuard
+import com.swonal.kiosk.layout.OwnLayoutOff
+import com.swonal.kiosk.layout.OwnScreen
 import com.swonal.kiosk.model.PrHit
 import com.swonal.kiosk.model.RepAdjustPolicy
 import com.swonal.kiosk.model.SidesLabel
@@ -162,6 +166,9 @@ class MainActivity : AppCompatActivity() {
     private var screenStyle = WorkoutScreenStyle.STANDARD
     private var screenRebuildStarted = false
     private val rebuildQuietTime = RebuildQuietTime()
+    /** The own layout [binding] was arranged from; null for a built-in one. */
+    private var ownScreen: OwnScreen? = null
+    private val ownLayoutSettled = Runnable { app.prefs.ownLayout.settled() }
     private var touching = false
     private var lastTouchMs = 0L
     private val programStrip by lazy { ProgramStrip(binding.programStrip, app.repository, { currentPalette },
@@ -345,17 +352,29 @@ class MainActivity : AppCompatActivity() {
         screenSleepController = ScreenSleepController(this).also { it.attach() }
         binding = ActivityKioskBinding.inflate(layoutInflater)
         screenStyle = WorkoutScreenStyle.of(app.prefs.workoutScreenLayoutId)
+        // An own layout comes from its copy in the settings, so the start never waits for the database.
+        val own = app.prefs.ownLayout.start()
+        ownScreen = own
+        if (own != null) OwnLayoutCrashGuard.watch(this, app.prefs.ownLayout, own)
         screen = WorkoutScreenArranger.arrange(binding) {
-            assets.open(screenStyle.asset).bufferedReader().use { it.readText() }
+            own?.json ?: assets.open(screenStyle.asset).bufferedReader().use { it.readText() }
         }
         if (screen.broken) {
             // activity_kiosk.xml as it is: the standard screen.
             binding = ActivityKioskBinding.inflate(layoutInflater)
             screen = BuiltScreen()
+            if (own != null) {
+                app.prefs.ownLayout.turnOff(OwnLayoutOff.NOT_BUILT)
+                // What shows now is a built-in screen: nothing more to watch or wait for.
+                OwnLayoutCrashGuard.release(this)
+                app.prefs.ownLayout.settled(closing = true)
+                ownScreen = null
+            }
         }
         // Cards the layout has no place for are hidden from the start (Voice must not start without its bar).
         layoutGate = WorkoutLayoutGate(screen.over(WorkoutLayout.DEFAULT))
         setContentView(binding.root)
+        if (ownScreen != null) window.decorView.postDelayed(ownLayoutSettled, OwnLayout.SETTLE_MS)
         val cameraPanel = binding.trainerCameraPanel
         cameraPanel.trainerCameraLive.isSelected = true
         floatingTrainerCamera = FloatingTrainerCamera(
@@ -939,7 +958,7 @@ class MainActivity : AppCompatActivity() {
      */
     private fun rebuildForScreenLayout() {
         if (screenRebuildStarted) return
-        if (app.prefs.workoutScreenLayoutId == screenStyle.id) {
+        if (app.prefs.workoutScreenLayoutId == screenStyle.id && app.prefs.ownLayout.wanted() == ownScreen) {
             rebuildQuietTime.reset()
             return
         }
@@ -988,6 +1007,9 @@ class MainActivity : AppCompatActivity() {
         }
 
     override fun onDestroy() {
+        // Closed in the usual way: not a layout that failed to start.
+        window.decorView.removeCallbacks(ownLayoutSettled)
+        if (OwnLayoutCrashGuard.release(this)) app.prefs.ownLayout.settled(closing = true)
         audioPopup?.dismiss()
         audioPopup = null
         bootMotorOutcomeListener?.let { app.prefs.unregisterBootMotorOutcomeListener(it) }

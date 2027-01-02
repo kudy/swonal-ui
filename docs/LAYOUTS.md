@@ -1,6 +1,6 @@
 # Layouts
 
-> **Work in progress.** The app arranges the workout screen from a layout file: rows of widgets and [panels](#panels) above and below the dial, in columns, with optional widgets left out. It doesn't draw the sides of the weight control, a layer behind it, a weight control that isn't `classic` and `middle`, other versions of a widget (except the `modes` row) or Free Lift differences yet, and there is no way to load your own yet; you can pick one of the two built-in layouts in Settings. Names and details can still change. Tell us what's missing or wrong.
+> **Work in progress.** The app arranges the workout screen from a layout file: rows of widgets and [panels](#panels) above and below the dial, in columns, with optional widgets left out. It doesn't draw the sides of the weight control, a layer behind it, a weight control that isn't `classic` and `middle`, other versions of a widget (except the `modes` row) or Free Lift differences yet, and [loading your own](#loading-your-own) is a file sent to the Tonal from a computer, with no page for it yet. Names and details can still change. Tell us what's missing or wrong.
 >
 > In this guide, **Today** means the workout screen has it now. **Planned** means it doesn't yet.
 
@@ -13,7 +13,7 @@ Unknown code has no place on a machine whose motors pull 200 lb. So add-ons come
 | Tier | What it controls | Format | How it ships | Status |
 |---|---|---|---|---|
 | **Themes** | Colors, fonts, corners | JSON ([THEMES.md](https://github.com/brombomb/swonal-ui/blob/main/docs/THEMES.md)) | Over the air, checked by the app | Today |
-| **Layouts** | Which screens and widgets show, where, and when | JSON (this guide) | Over the air, checked by the app | Two built in today; your own planned |
+| **Layouts** | Which screens and widgets show, where, and when | JSON (this guide) | Over the air, checked by the app | Two built in, and [your own](#loading-your-own) on the Tonal, today |
 | **Widgets and plugins** | New visuals, outside services | App code reviewed in a PR; later read-only widgets in JSON; optional adapters | PRs, later a marketplace | Planned |
 
 ## Contents
@@ -25,6 +25,7 @@ Unknown code has no place on a machine whose motors pull 200 lb. So add-ons come
 - [The weight control](#the-weight-control)
 - [Widgets](#widgets): what you can put on the screen, and what's required
 - [The file](#the-file)
+- [Loading your own](#loading-your-own)
 - [Looking ahead](#looking-ahead)
 - [Something you want is missing?](#something-you-want-is-missing)
 - [What a layout can't do](#what-a-layout-cant-do)
@@ -373,6 +374,31 @@ Any other unknown name or key refuses the file, so typing mistakes are found.
 A `when` that is an empty list, a number, or true or false refuses the file.
 
 **Planned:** when a later swonal adds a required widget, older layouts won't be refused. The app will put it in its usual place until the layout is updated.
+
+## Loading your own
+
+**Today**, from a computer on the same network as the Tonal, while it's awake. `my-layout.json` is your file, and `my-layout` in the address is its `id`. The example uses [`jq`](https://jqlang.org) to wrap the file.
+
+Check it first. Nothing is stored:
+
+```sh
+jq -Rs '{json: .}' my-layout.json | curl -H 'Content-Type: application/json' --data-binary @- http://<TONAL_IP>:53013/api/layouts/validate
+```
+
+Then send it:
+
+```sh
+jq -Rs '{json: .}' my-layout.json | curl -X PUT -H 'Content-Type: application/json' --data-binary @- http://<TONAL_IP>:53013/api/layouts/my-layout
+```
+
+- With the passcode lock on, add `-H 'Authorization: Bearer <your API token>'`.
+- The answer lists what's wrong, or says `"drawn": true`. With `"drawn": false` the file is correct and stored, but the app can't draw it yet, so you can't pick it. `notDrawnBecause` says why.
+- Pick it on the Tonal: **Settings > Workout Screen > Layout**. Your own come after the built-in ones. It changes once the weight is off and nobody is using the screen.
+- To change it, raise `version` in the file and send it again. The screen follows.
+- `GET /api/layouts` lists them and `DELETE /api/layouts/my-layout` removes one. A deleted layout comes back only with a higher `version`.
+- You can keep 24. `standard` and `flow` are taken.
+
+**A file can't lock you out.** The standard screen shows if your layout is deleted or no longer works. The app also turns it off if it stops while starting the layout, or twice within 10 minutes while showing it. Settings says so. Pick it again, or send a new version, to turn it back on. A restart in the first 20 seconds counts too; just pick it again.
 
 ## Looking ahead
 
