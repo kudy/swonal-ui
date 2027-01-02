@@ -2,6 +2,19 @@
 
 Short, human-readable release notes for Swonal UI. Each version section below is automatically published to GitHub Releases and displayed inside the Android Kiosk **App Update** dialog.
 
+## [2.69.0](https://github.com/brombomb/swonal-ui/compare/v2.68.1...v2.69.0) (2027-01-02)
+
+
+### New Features
+
+* **kiosk:** layouts can show live readings as a number or a bar ([#534](https://github.com/brombomb/swonal-ui/issues/534)) ([8da24f9](https://github.com/brombomb/swonal-ui/commit/8da24f914bde304f7d53c681168803f8c5e0ea16))
+* **kiosk:** load your own layout file ([#533](https://github.com/brombomb/swonal-ui/issues/533)) ([f45976b](https://github.com/brombomb/swonal-ui/commit/f45976b101c745e43d2173e13375dde4e7a7c21c))
+
+
+### Bug Fixes
+
+* **kiosk:** show the first rep when it is done, not during the second ([#492](https://github.com/brombomb/swonal-ui/issues/492)) ([7e2a557](https://github.com/brombomb/swonal-ui/commit/7e2a5573b5935b0e1ddfcec6f222d0f4861419c8))
+
 ## [2.68.1](https://github.com/brombomb/swonal-ui/compare/v2.68.0...v2.68.1) (2027-01-02)
 
 
