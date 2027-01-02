@@ -42,6 +42,7 @@ class WhenGates(
         LayoutWidget.LAST_TIME -> listOf(binding.tvLastTime)
         LayoutWidget.RECORDS -> listOf(binding.prBadgePill.parent as View)
         LayoutWidget.SYMMETRY -> listOf(binding.symmetryColumn)
+        LayoutWidget.ARM_GRAPHS -> listOf(binding.armGraphs)
         LayoutWidget.SPEED -> listOf(binding.velocityColumn)
         LayoutWidget.UP_NEXT -> listOf(binding.upNextCard)
         LayoutWidget.PROGRESS -> listOf(binding.routineProgressStrip)
