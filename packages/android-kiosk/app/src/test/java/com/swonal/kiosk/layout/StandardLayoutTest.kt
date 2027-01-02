@@ -140,7 +140,8 @@ class StandardLayoutTest {
     @Test
     fun `every widget is on the standard screen, but the arm graphs, which no built-in layout has`() {
         val placed = LayoutMoment.values().flatMap { standard.guided.at(it).onScreen }.toSet()
-        assertEquals(LayoutWidget.values().toSet() - LayoutWidget.ARM_GRAPHS, placed)
+        // The renderers draw what a file names; today's screen has none.
+        assertEquals(LayoutWidget.values().filterNot { it.repeats }.toSet() - LayoutWidget.ARM_GRAPHS, placed)
     }
 
     @Test
@@ -224,8 +225,9 @@ class StandardLayoutTest {
 
     @Test
     fun `ids are ones a file can name`() {
+        // Widgets and weight control styles are two lists of names: `bar` is in both.
         val ids = LayoutWidget.values().map { it.id } + WeightStyle.values().map { it.id }
-        assertEquals(ids.distinct(), ids)
+        listOf(LayoutWidget.values().map { it.id }, WeightStyle.values().map { it.id }).forEach { assertEquals(it.distinct(), it) }
         ids.forEach { assertTrue(Regex("^[a-z][a-z-]*$").matches(it), it) }
         LayoutWidget.values().forEach { m ->
             assertEquals(m.versions.map { it.id }.distinct(), m.versions.map { it.id }, m.id)

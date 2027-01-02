@@ -56,13 +56,16 @@ object ScreenLayoutChecker {
     private fun moments(list: Collection<LayoutMoment>) = oneOf(list.map { it.id }, "and", "`")
 
     private fun twice(screens: LayoutScreens): List<String> {
-        val found = LinkedHashMap<LayoutWidget, MutableList<LayoutMoment>>()
+        val found = LinkedHashMap<WidgetKey, MutableList<LayoutMoment>>()
         for (moment in screens.ownMoments) {
             val set = screens.at(moment)
-            (set.onScreen + set.inPanels).groupingBy { it }.eachCount()
+            val keys: List<WidgetKey> = set.items.filterIsInstance<LayoutItem.Widget>().map { it.key } +
+                listOfNotNull(LayoutWidget.DEMO.takeIf { set.back?.show == BackLayer.Show.DEMO }) +
+                set.items.filterIsInstance<LayoutItem.Panel>().flatMap { panel -> panel.opens.map { it.key } }
+            keys.groupingBy { it }.eachCount()
                 .filterValues { it > 1 }.keys.forEach { found.getOrPut(it) { mutableListOf() } += moment }
         }
-        return found.map { (widget, at) -> "${code(widget)} is in the layout more than once at ${moments(at)}. Keep one of them." }
+        return found.map { (key, at) -> "${key.said} is in the layout more than once at ${moments(at)}. Keep one of them." }
     }
 
     private fun heldInPanels(screens: LayoutScreens): List<String> =
